@@ -22,6 +22,44 @@
 
 ---
 
+## 想接 DSH？先装插件
+
+App 自己**不会**调用模型。要让它接上 DSH 做 AI 代聊，需要装一个 DSH 插件：
+
+### 👉 [xqe-bkflda/douyinIM_for_dsh](https://github.com/xqe-bkflda/douyinIM_for_dsh)
+
+```bash
+# 1. 插件目录放进 dsh-go
+cp -r douyinIM_for_dsh ~/.dsh/dsh-go/plugins/local-douyin-im
+
+# 2. 装进 web profile
+dsh plugin --profile web add ~/.dsh/dsh-go/plugins/local-douyin-im
+
+# 3. 重启引擎
+```
+
+装好之后：
+
+- DSH 的「插件」页会出现一张 **抖音IM 代聊** 卡片
+- 面板能看到 App 连接状态、代聊轮次、收件箱、用的哪个模型
+- 每个抖音会话会自动映射一条 DSH 会话，直接跟那条会话说话就行
+
+**如果你只装了插件、没装这个 App**，插件会自动把 APK 下到
+`/sdcard/Download/DSH-Go/` 并提示你安装。
+
+> 两者是**配对**关系：
+> ```
+> 抖音 ←→ 抖IM App（跑 IM 协议）←→ 127.0.0.1:8791 ←→ 插件 ←→ DSH
+> ```
+> 只装一个都跑不起来。
+
+### 不想用 DSH 也行
+
+设置里可以切成**外部 API 模式**，填任意 OpenAI 兼容的地址和 key，
+这时候**不需要**插件 —— App 自己会调那个 API。
+
+---
+
 ## 功能
 
 ### 代聊
