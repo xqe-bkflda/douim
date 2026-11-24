@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">抖IM</string>
+    <string name="engine_channel">抖IM 运行状态</string>
+    <string name="engine_title">抖IM 正在监听消息</string>
+    <string name="engine_text">指令：/取信息 [x] · /发包 {json} · /id</string>
+</resources>

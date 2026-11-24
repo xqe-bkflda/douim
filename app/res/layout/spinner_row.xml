@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Spinner 收起时显示的就是这一行（不是 Spinner 自己的 background）。
+  所以这里必须透明 —— 以前这里是写死的 #12141A，盖在玻璃上就是一块黑框。
+-->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:minHeight="48dp"
+    android:gravity="center_vertical"
+    android:paddingLeft="16dp"
+    android:paddingRight="16dp"
+    android:textSize="14sp"
+    android:textColor="#F4F6FA"
+    android:background="@android:color/transparent" />

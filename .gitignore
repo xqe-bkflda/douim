@@ -1,0 +1,24 @@
+# 构建产物
+build/
+*.apk
+*.idsig
+!douim-v*.apk
+
+# 密钥
+*.keystore
+*.jks
+debug.keystore
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Python
+__pycache__/
+*.pyc
+
+# 本地配置
+local.properties
+cookies.txt
+*.cookie

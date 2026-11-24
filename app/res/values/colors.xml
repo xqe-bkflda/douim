@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#0D0E11</color>
+    <color name="surface">#17191F</color>
+    <color name="surface_alt">#20232B</color>
+    <color name="ink">#F3F4F6</color>
+    <color name="ink_dim">#9BA2AE</color>
+    <color name="ink_faint">#6B7280</color>
+    <color name="accent">#FE2C55</color>
+    <color name="accent_dark">#D91B45</color>
+    <color name="accent_soft">#2A1520</color>
+    <color name="line">#272B34</color>
+    <color name="log_bg">#08090B</color>
+    <color name="log_ink">#C9CFD8</color>
+    <color name="ic_launcher_background">#101115</color>
+</resources>
