@@ -95,7 +95,7 @@ public final class ImageZoom {
         final TextView save = Ui.tv(ctx);
         save.setText("保存到相册");
         save.setTextSize(12);
-        save.setTextColor(0xFF101218);
+        save.setTextColor(Palette.ON_PRIMARY);
         save.setGravity(Gravity.CENTER);
         save.setPadding(Ui.dp(ctx, 18), Ui.dp(ctx, 9), Ui.dp(ctx, 18), Ui.dp(ctx, 9));
         save.setBackground(Glass.drawable(ctx, Glass.PILL_PRIMARY, false, save));

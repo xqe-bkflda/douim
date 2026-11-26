@@ -2,23 +2,37 @@
 
 > 抖音私信的第三方 Android 客户端。接 DSH 或外部 API 做 AI 代聊，带防撤回、账号资料查询、卡片发包。
 >
-> **v2.0.0** · 纯 aapt2 + javac 构建，零第三方依赖
+> **v3.2.3** · 纯 aapt2 + javac 构建，零第三方依赖
 
 ---
 
 ## 界面
 
-| 我的 | 聊天 |
+| 仪表盘 | 聊天 |
 |---|---|
-| ![我的](docs/screenshots/01-mine.jpg) | ![聊天](docs/screenshots/02-chat.jpg) |
+| ![仪表盘](docs/screenshots/01-dashboard.jpg) | ![聊天](docs/screenshots/02-chat.jpg) |
 
-| 发卡 | 日志 |
+| 发送 | 日志 |
 |---|---|
-| ![发卡](docs/screenshots/03-cards.jpg) | ![日志](docs/screenshots/04-log.jpg) |
+| ![发送](docs/screenshots/03-send.jpg) | ![日志](docs/screenshots/04-log.jpg) |
 
-界面是自绘的液态玻璃：从窗口底层的极光位图按位置取样，再叠饱和度提升、
-染色、顶部镜面高光、边缘亮线、色散、底部内阴影、外投影。
-没有用 `RenderEffect`（minSdk 21 上不可用），也没有引 Compose / AndroidX。
+界面是一套自己画的设计系统（`Palette` / `Squircle` / `Dock` / `Ic`），
+没有引 Compose、AndroidX 或任何 UI 库：
+
+- **表面四级** —— page / card / block / inset，层次靠「亮一档」，
+  不用描边、不用投影、不用半透明叠半透明
+- **超椭圆圆角** —— 四个角按参数方程采样，再用「过中点的二次贝塞尔」抹平，
+  接缝处一阶连续（`Path.addRoundRect` 的圆弧在接缝处会折一下，看得出来）
+- **底部导航** —— 选中托板用 Overshoot 弹性滑过去，图标和标签颜色按位置插值，
+  不是到位瞬间跳色；支持按住拖动跟手、甩动吸附
+- **按下去不缩放** —— 只铺一层 10% 墨色（FlClash 的 `PressLook.ink`），
+  整块缩小再弹回来那套是游戏语汇，不适合系统控件
+- **配色是一套蓝** —— 种子色只出现在「选中 / 开启 / 出错 / 唯一主操作」上，
+  表面一律压成低彩度近灰
+
+设计参数大量参考了 [FlClash](https://github.com/chen08209/FlClash) 的
+`prism_ui`（表面四级、超椭圆圆角、字阶、dock 的弹簧参数、折线图的高斯模糊
+与 Catmull-Rom 斜率钳制）。
 
 ---
 
@@ -65,13 +79,17 @@ dsh plugin --profile web add ~/.dsh/dsh-go/plugins/local-douyin-im
 ### 代聊
 
 - **两种后端**：本机 DSH（默认）或任意 OpenAI 兼容的外部 API
+  （切换后需要重启 App —— 后端在引擎启动那一刻就固化进配置了）
 - 智能限速 —— 按群的聊天节律自动调节回复间隔，降低风控概率
 - 分段回复 —— 模型可以用 `[fd]` 把一条拆成几条发
-- 自动引用 —— 回复时带上被问的那条消息
-- 蓝字回复 —— AI 的回复渲染成蓝色气泡
+- 蓝字回复 —— AI 的回复渲染成蓝色气泡（开启时会自动关掉气泡，两者会打架）
 - 读通知 —— 抖音一推通知就去拉那个会话，平时完全不请求
 - 白名单 / 黑名单，按 `conversation_id` 过滤
-- 可自定义提示词，支持 `{{count}} {{who}} {{group}} {{at}} {{uid}} {{now}}` 变量
+- **隐藏会话** —— 纯本地过滤，聊天列表里不显示某个人，
+  不取关不拉黑，服务端完全不知道，设置里可一键恢复
+- **只填人设的提示词** —— 输入框里只写「你是什么样的人、怎么说话」，
+  聊天记录格式、`{{now}}`、@ 语法、卡片协议全部由引擎自己拼，
+  不怕改坏人设以外的部分
 
 ### 防撤回
 
@@ -115,8 +133,8 @@ dsh plugin --profile web add ~/.dsh/dsh-go/plugins/local-douyin-im
 ## 安装
 
 ```bash
-# 直接装 v2.0.0
-adb install douim-v2.0.0.apk
+# 直接装 v3.2.3
+adb install douim-v3.2.3.apk
 ```
 
 或者把 APK 传到手机上点安装。
@@ -170,7 +188,16 @@ app/src/com/douyin/im/
 ├── Archive.java           本地存档：会话、消息、防撤回原文
 ├── Cards.java             卡片消息模板库
 ├── MsgCard.java           消息 → 人看得懂的卡片
-├── Glass.java             液态玻璃绘制层
+├── Palette.java           设计令牌：表面四级 / 字阶 / 圆角阶梯 / 配色
+├── Squircle.java          超椭圆圆角（参数方程采样 + 过中点二次贝塞尔）
+├── Glass.java             表面绘制：按 kind 填分层色 + 超椭圆，去掉了取样/折射
+├── Dock.java              底部导航：弹性托板 + 颜色插值 + 拖动吸附
+├── Segment.java           分段控件：实心滑块滑动切换
+├── Switch.java            iOS 规格开关
+├── Spark.java             迷你折线（高斯模糊 + Catmull-Rom，照 prism_ui）
+├── Press.java             按下反馈：10% 墨色，不缩放
+├── Ic.java                Canvas 线条图标库（20+ 个，不依赖字体）
+├── Stats.java             消息计数落盘（今日 + 累计 + 每小时分布）
 ├── MediaCache.java        媒体缓存 + 加密原图解密
 ├── Uploader.java          原生媒体上传（TOS 通道 + AWS V4 签名）
 ├── ImageZoom.java         全屏看图

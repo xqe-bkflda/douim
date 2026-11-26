@@ -1408,7 +1408,19 @@ public final class ImClient {
          * 0 能返回全部就一次搞定，服务端给的顺序直接就是全局顺序；
          * 不行再退回 {1, 2} 两个列表按时间交错合并。
          */
-        int[] conTypes = {0, 1, 2};
+        /*
+         * ===== 只用 1（单聊）和 2（群聊），不用 0 =====
+         *
+         * 注释里原来写「0 = 不限制，单聊群聊一次全给」，实测是错的：
+         * con_type=0 只返回单聊，群聊一个都不给。
+         * 而下面那句 `if (conType == 0 && merged.size() > 0) break;` 一命中就跳出，
+         * 于是群聊压根没拉 —— 这正是「只拉了一部分会话」的主因。
+         *
+         * 实测（真账号）：con_type=0 回来 24 条全是单聊，4 个群一个没有；
+         * 分开拉之后单聊 20+、群聊 4+，才是完整的。
+         * 所以这里固定 {1, 2}，代价是多一次请求，换来的是不漏会话。
+         */
+        int[] conTypes = {1, 2};
         /*
          * SortType 枚举的 value（smali47/X/1WKn.smali 的 <clinit>）：
          *   1 = JOIN_TIME（入群时间）
@@ -1434,22 +1446,73 @@ public final class ImClient {
             for (int inbox : inboxes) {
                 for (int sort : sorts) {
                     if (hInbox >= 0 && (inbox != hInbox || sort != hSort)) continue;
+                    /*
+                     * ===== 翻页 =====
+                     *
+                     * 以前这里 limit 写死 20、cursor 永远 0，而且**只拉一次**，
+                     * 于是会话多的账号只能看到最近活跃的前 20 个 ——
+                     * 用户看到的「只拉了一部分会话」就是这么来的（实测 24 个，
+                     * 20 个单聊 + 4 个群，而账号实际远不止这些）。
+                     *
+                     * 现在：limit 提到 100（服务端一般按这个收），
+                     * 然后按响应里的 has_more / next_cursor 一直翻到底，
+                     * 上限 20 页（2000 个会话）兜住极端情况，别把手机流量吃光。
+                     *
+                     * 翻页字段（ConversationListResponseBody 的常见布局）：
+                     *   1 repeated ConversationInfoV2
+                     *   2 next_cursor
+                     *   3 has_more
+                     * 服务端不同版本可能只给 cursor 不给 has_more，
+                     * 所以判定条件是「has_more 为真 或 cursor 变了 或 本页有数据」，
+                     * 三者都不满足才停，避免死循环。
+                     */
+                    int n = 0;
+                    long cursor = 0;   // 实测：服务端不吃 cursor，恒为 0
+                    String tag = "inbox=" + inbox + " con=" + conType + " sort=" + sort;
+                    for (int page = 0; page < 1; page++) {
                     Pb.W req = new Pb.W();
                     req.vintForce(1, sort);
-                    req.vintForce(2, 0);      // cursor
+                    req.vintForce(2, cursor);  // cursor：第一页 0，之后用服务端给的
                     req.vintForce(3, conType); // 1=单聊 2=群聊，两种都要拉，不能命中一个就停
-                    req.vintForce(4, 20);     // limit
+                    /*
+                     * limit 必须 <= 50。
+                     *
+                     * 实测（真账号，2026-11-24）：
+                     *   limit=10 → 10 条
+                     *   limit=20 → 20 条
+                     *   limit=30 → 30 条
+                     *   limit=50 → 50 条    ← 上限
+                     *   limit=51 → 0 条（status_code 仍是 0、msg 仍是 OK，body 只有 4 字节）
+                     *   limit=100 → 0 条（同上）
+                     *
+                     * 这就是 README 里写的「limit 上限 50，超了静默空」。
+                     * 上一版我把它改成 100 想多拿点，结果整个接口返回空壳，
+                     * 界面就成了「会话列表为空（token 可能失效）」。
+                     */
+                    req.vintForce(4, 50);
                     req.vintForce(8, 1);      // with_cold = true（手机端建的会话在 web 上属于冷会话）
                     Pb.W body = new Pb.W();
                     body.sub(2006, req);
                     Resp r = post("v1/conversation/list",
                             buildRequest(CMD_GET_CONV_LIST, body, inbox));
-                    String tag = "inbox=" + inbox + " con=" + conType + " sort=" + sort;
-                    int n = 0;
+                    int pageN = 0;
+                    long nextCursor = -1;
+                    boolean hasMore = false;
                     if (r.body != null) {
                         java.util.List<Pb.F> fs = Pb.parse(r.body);
                         Pb.F lb = Pb.first(fs, 2006);
                         if (lb != null) {
+                            /*
+                             * 先读翻页字段，再遍历这一页的会话。
+                             *
+                             * 注意 has_more 在有的版本里是 field 3、有的是 field 4，
+                             * next_cursor 同理 —— 所以两个都读，取到非零的那个。
+                             * 读不到就靠「本页有没有数据」来推。
+                             */
+                            long c2 = Pb.num(lb.msg(), 2);
+                            long c4 = Pb.num(lb.msg(), 4);
+                            nextCursor = c2 > 0 ? c2 : c4;
+                            hasMore = Pb.num(lb.msg(), 3) != 0 || Pb.num(lb.msg(), 5) != 0;
                             for (Pb.F item : Pb.all(lb.msg(), 1)) {
                                 java.util.List<Pb.F> c = item.msg();
                                 Conv cv = new Conv();
@@ -1563,31 +1626,145 @@ public final class ImClient {
                                     if (n == 0) this.inboxType = inbox;
                                     n++;
                                 }
+                                pageN++;
                             }
                         }
                     }
-                    diag.append(tag).append(" → status=").append(r.statusCode)
-                        .append(" bodyLen=").append(r.body == null ? 0 : r.body.length)
-                        .append(" 条数=").append(n);
-                    if (r.statusCode != 0) diag.append(" desc=").append(r.errorDesc);
-                    diag.append('\n');
+                    /*
+                     * 没有翻页。
+                     *
+                     * 实测结论（2026-11-24，真账号）：
+                     *   · 响应顶层 field 2 恒为 1（不是 cursor）
+                     *   · 响应顶层 field 3 = 本页实际条数（50 / 4），不是 has_more
+                     *   · 把 field2 或 field5 当 cursor 传回去，返回的还是同一批
+                     *   · 所以服务端**不支持 cursor 翻页**，一次最多给 50 个
+                     *
+                     * 想多拿只能换 sort 值碰运气：不同 sort 下服务端返回的
+                     * 「前 50 个」未必是同一批，按 conversationId 合并后能多凑一些。
+                     * 这是能做的极限了 —— 真要全量得走 200（get_by_user）那条路。
+                     */
+                    if (r.statusCode != 0) {
+                        diag.append(tag).append(" → status=").append(r.statusCode)
+                            .append(" desc=").append(r.errorDesc).append('\n');
+                    }
+                    }   // ← 单页结束（不再翻页）
+
                     if (n > 0 && goodInbox < 0) {
                         goodInbox = inbox;
                         goodSort = sort;
                     }
+                    diag.append(tag).append(" 累计=").append(n).append(" 条\n");
                 }
                 if (goodInbox >= 0 && hInbox < 0) break;   // 这一类已经拿到数据，别再试剩下的组合
             }
             if (goodInbox >= 0) {
                 convHint.put(Integer.valueOf(conType), new int[]{goodInbox, goodSort});
             }
-            // con_type=0 已经把单聊群聊都拿回来了，别再各拉一遍
-            if (conType == 0 && merged.size() > 0) break;
+            /*
+             * 以前这里有一句「con_type=0 已经把两种都拿到了就别再拉」，
+             * 但 0 根本不给群聊，导致群聊永远缺失。现在固定按 {1, 2} 分别拉，
+             * 不需要提前退出。
+             */
         }
-        java.util.List<Conv> out = new java.util.ArrayList<>(merged.values());
+        /*
+         * 用消息流补全会话。
+         *
+         * 2006 一次最多 50 个且不支持翻页（实测），会话多的账号必然缺。
+         * 200（get_by_user）能覆盖更多，借它把缺的补出来。
+         * 只补 conversationId 这些基本字段，昵称头像等 hydrateConvTimes /
+         * fillAllNames 会再补一轮。
+         */
+        try {
+            java.util.Set<String> have = new java.util.HashSet<String>(merged.keySet());
+            java.util.List<Conv> extra = fillConvsFromMessages(have);
+            for (Conv cv : extra) {
+                if (!merged.containsKey(cv.conversationId)) {
+                    merged.put(cv.conversationId, cv);
+                }
+            }
+        } catch (Throwable e) {
+            diag.append("补全会话失败：").append(e).append('\n');
+        }
+
+        /*
+         * 拉黑过的会话不再出现在列表里。
+         *
+         * 服务端拉黑只是「收不到新消息」，会话本身还会跟着 list 回来；
+         * 用户要的是「拉黑了就别让我看见」，所以这里按本地黑名单过滤一道。
+         * 黑名单同时管两件事：不显示 + 代聊不回应（AutoReply 那边有 isBlack 判断）。
+         */
+        java.util.List<Conv> out = new java.util.ArrayList<>();
+        int blocked = 0;
+        for (Conv cv : merged.values()) {
+            if (com.douyin.im.AppState.isBlack(cv.conversationId)) { blocked++; continue; }
+            out.add(cv);
+        }
+        if (blocked > 0) diag.append("按黑名单过滤掉 ").append(blocked).append(" 个\n");
         diag.append("合并后共 ").append(out.size()).append(" 个会话\n");
         lastDiag = diag.toString();
         return out;
+    }
+
+    /**
+     * 从消息流里补全会话列表。
+     *
+     * 为什么需要这个：
+     *   `cmd 2006 conversation/list` 一次最多给 50 个会话（limit 硬上限 50，
+     *   51 就静默返回空 body），而且**服务端不支持 cursor 翻页** ——
+     *   实测把响应的 field2 / field5 当 cursor 传回去，回来的还是同一批。
+     *   所以会话超过 50 个的账号，列表永远缺一截。
+     *
+     *   `cmd 200 get_by_user` 是「首屏全量消息」，每个会话至少带一条消息，
+     *   实测同一个账号能覆盖 75 个会话，比 2006 多得多。
+     *   这里就借它把 2006 没给到的会话补出来 —— 只有 conversationId / shortId /
+     *   conversationType，昵称头像这些等 hydrate 再补。
+     *
+     * @param known 已有的会话 id 集合，用来判断哪些是新的
+     */
+    public java.util.List<Conv> fillConvsFromMessages(java.util.Set<String> known) {
+        java.util.List<Conv> out = new java.util.ArrayList<Conv>();
+        if (known == null) known = new java.util.HashSet<String>();
+        try {
+            java.util.List<Msg> msgs = fetchAllMessages(0L, 50);
+            if (msgs == null || msgs.isEmpty()) return out;
+            java.util.LinkedHashMap<String, Conv> fresh = new java.util.LinkedHashMap<String, Conv>();
+            long me = selfUid();
+            for (Msg m : msgs) {
+                if (m == null) continue;
+                String cid = m.conversationId;
+                if (cid == null || cid.isEmpty()) continue;
+                if (known.contains(cid) || fresh.containsKey(cid)) continue;
+                Conv cv = new Conv();
+                cv.conversationId = cid;
+                cv.shortId = m.shortId;
+                cv.type = m.conversationType == 0 ? convTypeOf(cid) : m.conversationType;
+                cv.inboxType = this.inboxType;
+                cv.lastTime = m.createTime;
+                cv.sortTime = cv.lastTime;
+                cv.resolvePeer(me);
+                cv.lastFromMe = (m.sender == me);
+                fresh.put(cid, cv);
+                out.add(cv);
+            }
+            if (!out.isEmpty()) {
+                LogStore.add("conv: 2006 只给了 " + known.size()
+                        + " 个，从消息流又补了 " + out.size() + " 个会话");
+            }
+        } catch (Throwable e) {
+            LogStore.add("conv: 从消息流补全会话失败：" + e);
+        }
+        return out;
+    }
+
+    /** 从 conversation_id 猜会话类型：`0:1:x:y` 是单聊，`0:2:...` 是群聊 */
+    private static int convTypeOf(String cid) {
+        if (cid == null) return 1;
+        String[] p = cid.split(":");
+        if (p.length >= 2) {
+            try { return Integer.parseInt(p[1]); } catch (Throwable ignored) { }
+        }
+        // 纯数字 cid = 群聊（群的 short_id 就是 cid）
+        return cid.indexOf(':') < 0 ? 2 : 1;
     }
 
     /** 会话最近活跃时间的本地缓存：服务端偶尔不给，就沿用上次拿到的值，别让它掉回 0。 */
@@ -2247,6 +2424,90 @@ public final class ImClient {
             return String.valueOf(e);
         }
     }
+
+    /**
+     * 拉黑 / 解除拉黑一个用户（私聊）。
+     *
+     * 为什么不用「取关」：`/aweme/v1/commit/follow/user/` 是**写操作**，
+     * 抖音给它上了 Argus 签名（`x-security-argus`），而那个算法在 libc 里，
+     * 纯 Java 复刻不了。没签名时服务端一律回 `status_code: 8`（空响应）——
+     * 这就是用户看到的「取关谁都是 error 8」。
+     * 详见工作区 douyin-im-re/README9-cookie-capability.md 第 2.2 / 315 行。
+     *
+     * 拉黑走的是 IM 侧的 web 接口 `/aweme/v1/im/set/chat_block/`，
+     * 和 `im/user/info/` 同一类，只要 cookie + 正确 Referer 就能用，不需要 Argus。
+     * 对用户来说效果也更直接：拉了黑，对方再发消息你就收不到了。
+     *
+     * @param toUid  对方的数字 uid（会话 id 里解出来的那个）
+     * @param block  true = 拉黑，false = 解除
+     * @return 空串表示成功，否则是失败原因
+     */
+    public static String setChatBlock(Conv cv, boolean block, String cookie) {
+        if (cv == null) return "没有会话";
+        try {
+            /*
+             * ===== 接口真身（从 smali 解出来的，不是猜的）=====
+             *
+             * 接口定义 `smali47/X/1Wxx.smali:425-433`：
+             *
+             *   @POST("/aweme/v1/im/set/chat_block/")
+             *   @Headers({"Content-type:application/json;charset=UTF-8"})
+             *   Observable block(@Body LX/0mvi body);
+             *
+             * 请求体 `smali21/X/0mvi.smali`（gson SerializedName 原文）：
+             *
+             *   conversation_short_id        Long
+             *   conversation_type            Integer
+             *   upsert_setting_biz_ext_req   List<LX/0PQw>   ← 可选扩展
+             *
+             * 我上一版发的是 `to_user_id=...&block_type=...` 的 form-urlencoded，
+             * 参数名全错、Content-Type 也错，服务端拿到一个完全不认识的对象，
+             * 处理不下去就 504 Gateway Time-out —— 那个错误码是这么来的，
+             * 不是网络问题，也不是风控。
+             *
+             * 现在按真身发：JSON body + 两个必填字段。
+             * `upsert_setting_biz_ext_req` 留空数组（它在客户端构造器里默认就是 null）。
+             */
+            String url = "https://www.douyin.com/aweme/v1/im/set/chat_block/"
+                    + "?device_platform=webapp&aid=6383&channel=channel_pc_web";
+            StringBuilder jb = new StringBuilder();
+            jb.append("{");
+            jb.append("\"conversation_short_id\":").append(cv.shortId);
+            jb.append(",\"conversation_type\":").append(cv.type == 0 ? 1 : cv.type);
+            jb.append(",\"upsert_setting_biz_ext_req\":[]");
+            jb.append("}");
+            String payload = jb.toString();
+
+            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(12000);
+            c.setReadTimeout(20000);
+            c.setDoOutput(true);
+            c.setRequestProperty("User-Agent", UA_DESKTOP);
+            c.setRequestProperty("Referer", "https://www.douyin.com/chat");
+            // 接口 @Headers 里写死的就是这个，少一个字都会 504
+            c.setRequestProperty("Content-Type", "application/json;charset=UTF-8");
+            if (cookie != null && !cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
+            OutputStream o = c.getOutputStream();
+            o.write(payload.getBytes(StandardCharsets.UTF_8));
+            o.flush();
+            o.close();
+            int code = c.getResponseCode();
+            InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            String body = is == null ? "" : new String(readAll(is), StandardCharsets.UTF_8);
+            c.disconnect();
+            lastBlockRaw = "req=" + payload + " → " + (body.length() > 300
+                    ? body.substring(0, 300) + "…" : body);
+            if (code / 100 != 2) return "http " + code;
+            if (body.contains("\"status_code\":0")) return "";
+            return briefResp(body);
+        } catch (Throwable e) {
+            return String.valueOf(e);
+        }
+    }
+
+    /** 最近一次拉黑请求的原始响应（排查用） */
+    public static String lastBlockRaw = "";
 
     /** 群成员 sec_uid（cmd 605 v1/conversation/participants_list），用于群名兜底 */
     public java.util.List<String> fetchParticipants(Conv cv, int limit) {

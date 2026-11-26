@@ -6,6 +6,7 @@ import android.content.Context;
 import android.graphics.Typeface;
 import android.os.Looper;
 import android.text.Layout;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.widget.Button;
@@ -154,7 +155,7 @@ public class PageLog extends LinearLayout {
         super(h);
         host = h;
         setOrientation(VERTICAL);
-        setBackgroundColor(0x00000000);
+        setBackgroundColor(Palette.PAGE);
         setPadding(Ui.dp(h, 20), Ui.statusBar(h) + Ui.dp(h, 14), Ui.dp(h, 20), Ui.dp(h, 14));
 
         addView(Ui.title(h, "日志", "引擎日志 · 实时刷新"));
@@ -177,59 +178,91 @@ public class PageLog extends LinearLayout {
         filterEdit.setHint("过滤：输入关键字，只看含它的行");
         filterEdit.setTextSize(12);
         filterEdit.setSingleLine(true);
-        filterEdit.setTextColor(0xFFF4F6FA);
-        filterEdit.setHintTextColor(0xFF737C8E);
+        filterEdit.setTextColor(Palette.INK);
+        filterEdit.setHintTextColor(Palette.INK_FAINT);
         filterEdit.setBackground(Glass.drawable(filterEdit.getContext(), Glass.FIELD, true, filterEdit));
         filterEdit.setPadding(Ui.dp(h, 12), Ui.dp(h, 8), Ui.dp(h, 12), Ui.dp(h, 8));
-        LinearLayout.LayoutParams fp = Ui.lp();
-        fp.topMargin = Ui.dp(h, 10);
-        addView(filterEdit, fp);
+
+        /*
+         * 第 6 条：搜索框和「自动滚动」放同一行，按钮在右边。
+         *
+         * 以前是上下两行：搜索框占满一行，自动滚动自己再占一行 ——
+         * 一进日志页，上面五分之一全是控件，一条日志都看不见。
+         * 现在并成一行：搜索框吃掉剩余宽度，按钮固定 38dp 跟在右边。
+         */
+        LinearLayout searchRow = new LinearLayout(h);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams srp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        srp.topMargin = Ui.dp(h, 10);
+        addView(searchRow, srp);
+
+        LinearLayout.LayoutParams fep = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        searchRow.addView(filterEdit, fep);
         filterEdit.addTextChangedListener(new android.text.TextWatcher() {
             public void afterTextChanged(android.text.Editable s) { render(); }
             public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             public void onTextChanged(CharSequence s, int a, int b, int c) { }
         });
 
-        LinearLayout row = Ui.row(h);
-        addView(row);
-        autoBtn = Ui.pill(h, "自动滚动 开", true, new View.OnClickListener() {
+        /*
+         * 这一行只放「自动滚动」一枚小胶囊。
+         *
+         * 注意 addView 必须自己传 LayoutParams：Ui.row() 造出来的容器自己带的是
+         * WRAP_CONTENT，但把它 addView 到 PageLog（竖直 LinearLayout）时如果不传参数，
+         * 它会拿到默认的 MATCH_PARENT 高度 —— 于是这一行把整块剩余空间吃掉，
+         * 下面的分类条和日志框全被挤成 0 高。
+         */
+        /*
+         * 这一行高度钉死 38dp，不靠 WRAP_CONTENT。
+         *
+         * Ui.row() 自带的是 WRAP_CONTENT；一旦 addView 时拿不到正确的参数，
+         * 这一行在某些测量路径下会被撑得很高，把下面的分类条和日志框挤掉。
+         * 高度写死之后不依赖任何测量结果，谁来量都是 38dp。
+         */
+        autoBtn = Ui.pill(h, "自动滚动 开", false, new View.OnClickListener() {
             public void onClick(View v) {
                 autoScroll = !autoScroll;
                 if (autoScroll) {
                     anchorValid = false;
                 } else {
-                    // 关掉的这一刻，把「现在看的是哪一行」记下来当锚点
                     frozen = false;
                     captureAnchor();
                 }
-                autoBtn.setText(autoScroll ? "自动滚动 开" : "自动滚动 关");
-                Glass.apply(autoBtn, autoScroll ? Glass.PILL_PRIMARY : Glass.PILL_GHOST);
-                // 刚打开就跟到最新；刚关掉就停在原地让用户自己翻
+                applyAutoUi();
                 if (autoScroll) requestBottom();
                 toast(autoScroll ? "已开启自动滚动" : "已关闭自动滚动");
             }
         });
-        row.addView(autoBtn, Ui.weight(1));
+        LinearLayout.LayoutParams abp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(h, 36));
+        abp.leftMargin = Ui.dp(h, 8);
+        searchRow.addView(autoBtn, abp);
+        applyAutoUi();
 
         /*
          * 分类开关：每一类一枚小胶囊，颜色就是那一类日志的颜色。
          * 关掉的类别在下面 render() 里整行跳过 —— 用户点一下就能把
          * 「上传/下载」这种刷屏的藏起来，只看消息。
          */
-        android.widget.HorizontalScrollView catScroll = new android.widget.HorizontalScrollView(h);
-        catScroll.setHorizontalScrollBarEnabled(false);
+        /*
+         * 第 1 条：分类按钮平铺满宽度。
+         *
+         * 原来是横向 ScrollView + 每枚 WRAP_CONTENT 的小胶囊 —— 五个分类
+         * 只占屏幕左边三分之一，右边一大片空着，还得左右滑才能看全。
+         * 五类正好能均分一行，那就均分：不用滑、不用猜、每个档位一样宽。
+         */
         LinearLayout catRow = new LinearLayout(h);
         catRow.setOrientation(LinearLayout.HORIZONTAL);
-        catScroll.addView(catRow, new android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
-                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
         for (int i = 0; i < LogCat.COUNT; i++) {
             final int cat = i;
             Button b = Ui.btn(h);
             b.setText(LogCat.name(cat));
             b.setTextSize(10);
             b.setAllCaps(false);
-            b.setTextColor(LogCat.isOff(cat) ? 0xFF6B7280 : LogCat.color(cat));
+            b.setTextColor(LogCat.isOff(cat) ? Palette.INK_FAINT : LogCat.color(cat));
             Ui.bold(b);
             b.setMinWidth(0);
             b.setMinimumWidth(0);
@@ -239,8 +272,8 @@ public class PageLog extends LinearLayout {
             b.setPadding(Ui.dp(h, 10), 0, Ui.dp(h, 10), 0);
             b.setBackground(Glass.drawable(h, Glass.CHIP, true, b));
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(h, 30));
-            clp.rightMargin = Ui.dp(h, 6);
+                    0, Ui.dp(h, 30), 1f);
+            if (i > 0) clp.leftMargin = Ui.dp(h, 5);
             b.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     LogCat.setOff(cat, !LogCat.isOff(cat));
@@ -252,9 +285,11 @@ public class PageLog extends LinearLayout {
             catBtns.add(b);
             catRow.addView(b, clp);
         }
-        LinearLayout.LayoutParams csp = Ui.lp();
+        LinearLayout.LayoutParams csp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(h, 34));
         csp.topMargin = Ui.dp(h, 8);
-        addView(catScroll, csp);
+        addView(catRow, csp);
+
 
         ScrollView sc = new ScrollView(h);
         scroller = sc;
@@ -263,12 +298,13 @@ public class PageLog extends LinearLayout {
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
         sp.topMargin = Ui.dp(h, 10);
+        sp.bottomMargin = Ui.dp(h, 4);
         addView(sc, sp);
 
         logView = Ui.tv(h);
         logView.setTextSize(11);
         logView.setTypeface(Typeface.MONOSPACE);
-        logView.setTextColor(0xFFC9CFD8);
+        logView.setTextColor(Palette.INK_DIM);
         logView.setTextIsSelectable(true);
         logView.setLongClickable(true);
         /*
@@ -317,6 +353,21 @@ public class PageLog extends LinearLayout {
 
         addPreDraw();
         render();
+    }
+
+    /**
+     * 「自动滚动」按钮的外观（第 6 条）。
+     *
+     * 之前的毛病：构造时按钮是 Ui.pill(..., false, ...) —— 次按钮配色，
+     * 字是 INK（白）；只有点过一次之后 onClick 里才把它改成 PRIMARY 蓝。
+     * 所以「一开始白、关掉再打开才是蓝」。
+     * 现在初始和切换都调这一个方法，打开=蓝、关闭=灰，从一开始就一致。
+     */
+    private void applyAutoUi() {
+        if (autoBtn == null) return;
+        autoBtn.setText(autoScroll ? "自动滚动 开" : "自动滚动 关");
+        autoBtn.setTextColor(autoScroll ? Palette.PRIMARY : Palette.INK_DIM);
+        Glass.apply(autoBtn, Glass.PILL_GHOST);
     }
 
     private void addPreDraw() {
@@ -414,7 +465,7 @@ public class PageLog extends LinearLayout {
     private void refreshCat() {
         for (int i = 0; i < catBtns.size(); i++) {
             Button b = catBtns.get(i);
-            b.setTextColor(LogCat.isOff(i) ? 0xFF6B7280 : LogCat.color(i));
+            b.setTextColor(LogCat.isOff(i) ? Palette.INK_FAINT : LogCat.color(i));
         }
     }
 

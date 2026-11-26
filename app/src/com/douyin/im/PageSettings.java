@@ -37,17 +37,21 @@ public class PageSettings extends ScrollView {
 
     private static final String[] TAB_NAMES = {"代聊", "运行", "数据", "关于"};
 
-    private final Button[] tabs = new Button[TAB_NAMES.length];
+    /** 顶部横向导航（Segment 自己管高亮和滑块） */
+    private Segment nav;
     private final LinearLayout[] panels = new LinearLayout[TAB_NAMES.length];
 
     /** 依赖实时状态的那行（存档大小） */
     private TextView liveArchive;
+    /** 媒体缓存占用那行小字 */
+    private TextView liveMedia;
 
     public PageSettings(MainActivity h) {
         super(h);
         host = h;
-        setBackgroundColor(0x00000000);
+        setBackgroundColor(Palette.PAGE);
         setFillViewport(true);
+        setVerticalScrollBarEnabled(false);
 
         LinearLayout root = new LinearLayout(h);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -94,10 +98,11 @@ public class PageSettings extends ScrollView {
 
         TextView t = Ui.tv(host);
         t.setText("设置");
-        t.setTextSize(23);
+        t.setTextSize(Palette.T_PAGE);
         Ui.bold(t);
-        t.setLetterSpacing(-0.02f);
-        t.setTextColor(0xFFFFFFFF);
+        t.setLetterSpacing(0f);
+        t.setTextColor(Palette.INK);
+        t.setIncludeFontPadding(false);
         col.addView(t);
 
         TextView sub = Ui.tv(host);
@@ -106,8 +111,9 @@ public class PageSettings extends ScrollView {
          * 用户一眼就能看出现在跑的是外部 API 还是本机 dsh，不用进页面翻。
          */
         sub.setText(AppState.useDsh() ? "DSH 模式" : "外部 API 模式");
-        sub.setTextSize(10);
-        sub.setTextColor(Ui.INK_FAINT);
+        sub.setTextSize(Palette.T_TINY);
+        sub.setTextColor(Palette.INK_FAINT);
+        sub.setIncludeFontPadding(false);
         sub.setPadding(0, Ui.dp(host, 2), 0, 0);
         col.addView(sub);
 
@@ -125,61 +131,30 @@ public class PageSettings extends ScrollView {
      */
     private void buildNav(LinearLayout root) {
         /*
-         * 第 2 条：导航栏改成不可滑动。
+         * 顶部横向导航 = 一个 Segment。
          *
-         * 原来外面套了一层 HorizontalScrollView，能横拖 —— 四格现在放得下，
-         * 横拖只会让人误以为还有内容藏在右边。直接换成等宽平铺：
-         * 每格 weight=1，四格正好铺满，不滚动。
+         * 旧版是「等分平铺四个 Button，选中的那个自己换背景 + 换字色」。
+         * 问题：切换时高亮是硬跳的，而且四个 Button 之间靠 leftMargin 分隔，
+         * 切换那一瞬间能看到一块颜色先亮、文字后变。现在用 Segment：
+         * 一块种子色滑块 250ms 滑过去，文字颜色同步过渡。
          */
-        LinearLayout nav = new LinearLayout(host);
-        nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setGravity(Gravity.CENTER);
-        nav.setPadding(Ui.dp(host, 5), Ui.dp(host, 5), Ui.dp(host, 5), Ui.dp(host, 5));
-        nav.setBackground(Glass.drawable(host, Glass.NAV, true, nav));
-        nav.setElevation(Ui.dp(host, 8));
-
-        for (int i = 0; i < TAB_NAMES.length; i++) {
-            final int idx = i;
-            Button b = Ui.btn(host);
-            b.setText(TAB_NAMES[i]);
-            b.setAllCaps(false);
-            b.setTextSize(12);
-            Ui.bold(b);
-            b.setMinHeight(Ui.dp(host, 38));
-            b.setMinimumHeight(Ui.dp(host, 38));
-            b.setPadding(0, 0, 0, 0);
-            b.setStateListAnimator(null);
-            b.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) { selectTab(idx); }
-            });
-            // weight=1：等分铺满，不滚动
-            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
-            tp.leftMargin = Ui.dp(host, i == 0 ? 0 : 3);
-            nav.addView(b, tp);
-            tabs[i] = b;
-        }
-
-        LinearLayout.LayoutParams np = Ui.lp();
-        np.topMargin = Ui.dp(host, 10);
+        nav = new Segment(host, TAB_NAMES);
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(host, 36));
+        np.topMargin = Ui.dp(host, 12);
         root.addView(nav, np);
+        nav.onChange(new Runnable() {
+            public void run() { selectTab(nav.selected()); }
+        });
     }
 
-    /** 切换分组：改可见性 + 更新选中态。 */
+    /** 切换分组：改可见性 + 同步导航高亮。 */
     private void selectTab(int idx) {
         if (idx < 0 || idx >= panels.length) return;
         for (int i = 0; i < panels.length; i++) {
             panels[i].setVisibility(i == idx ? VISIBLE : GONE);
-            Button b = tabs[i];
-            if (b == null) continue;
-            if (i == idx) {
-                b.setBackground(Glass.drawable(host, Glass.NAV_TAB, true, b));
-                b.setTextColor(0xFF101218);
-            } else {
-                b.setBackground(null);
-                b.setTextColor(Ui.INK_DIM);
-            }
         }
+        if (nav != null && nav.selected() != idx) nav.select(idx, true);
         scrollTo(0, 0);
         refreshLive();
     }
@@ -196,18 +171,75 @@ public class PageSettings extends ScrollView {
          * 所以这里不需要重置任何状态 —— 删掉入口即可，行为不变。
          */
         Card c1 = new Card(p, "后端", true);
-        final HudKit.Segments seg = new HudKit.Segments(host,
-                new String[]{"用 dsh", "用外部 API"}, new String[]{"dsh", "api"});
-        seg.setValue(AppState.useDsh() ? "dsh" : "api", false);
+        /*
+         * 第 3 条：代聊后端的选择 + 后台保活开关都挪到设置页。
+         *
+         * 首页那张卡上原来各有一份，两处都能改同一个开关，用户总会怀疑
+         * 「我在这边改了、那边是不是没同步」。现在只有设置页这一处入口，
+         * 首页只显示状态（运行中 / 未运行），不提供开关。
+         */
+        /*
+         * 第 3 条：分段控件太宽。
+         *
+         * 它原来是 MATCH_PARENT，在 PAD_CARD_H=20 的内边距里横向拉满 320dp ——
+         * 两个选项各占 160dp，字只有 13sp，看着像两块板。现在收窄到 200dp
+         * 靠右对齐，和开关、输入框的右边缘对齐。
+         */
+        final Segment seg = new Segment(host, new String[]{"用 dsh", "外部 API"});
+        seg.select(AppState.useDsh() ? 0 : 1, false);
         seg.onChange(new Runnable() {
             public void run() {
-                boolean dsh = "dsh".equals(seg.getValue());
+                boolean dsh = seg.selected() == 0;
+                if (dsh == AppState.useDsh()) return;   // 没变，什么都不做
                 AppState.setUseDsh(dsh);
                 LogStore.add("Setting: [代聊后端] → " + (dsh ? "dsh" : "外部 API"));
-                toast(dsh ? "用 dsh，端口会自动开" : "用外部 API，端口会关掉");
+                if (dsh) com.douyin.im.LocalApi.start();
+                else com.douyin.im.LocalApi.stop();
+                /*
+                 * 第 2 条：切换后端立刻退出应用。
+                 *
+                 * 后端模式决定的是「引擎往哪儿问」，而这个选择在引擎
+                 * 启动那一刻就已经固化进 AutoReply 了 —— 只改一个
+                 * SharedPreferences 位、不重启引擎，界面显示"已切换"
+                 * 但实际还在用旧后端，这是最难查的一类假象。
+                 * 与其做一半热重载，不如直接退干净，让用户重开。
+                 */
+                toast("已切换，应用即将退出");
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                        new Runnable() {
+                            public void run() {
+                                Stats.flush(true);
+                                android.os.Process.killProcess(android.os.Process.myPid());
+                            }
+                        }, 700L);
             }
         });
-        c1.put("代聊走哪", "dsh = 本机模型", seg);
+        /*
+         * 第 4 条：切换模式的按钮"这么偏"。
+         *
+         * 上一版把它塞进 HudKit.row 的右槽，还加了一个 weight(1) 的空档去推它，
+         * 结果那个空档在 WRAP_CONTENT 的横向容器里量出了奇怪的宽度 ——
+         * 分段控件浮在卡片中间，上下各留一大片空白，标签也挤没了。
+         *
+         * 现在不再挤在一行里：标签一行、分段控件整行铺满。
+         * 它本来就该是整行宽的（FlClash 的 Outbound mode 也是整行三格），
+         * 两个选项各占一半，手指落点最大，也谈不上"偏"。
+         */
+        c1.put("代聊走哪", "dsh = 本机模型", null);
+        LinearLayout segWrap = new LinearLayout(host);
+        segWrap.setOrientation(LinearLayout.VERTICAL);
+        segWrap.setPadding(Ui.dp(host, 12), 0, Ui.dp(host, 12), Ui.dp(host, 10));
+        segWrap.addView(seg, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(host, 36)));
+        c1.under(segWrap);
+        /*
+         * 用户 m03698 第 5 条：后台保活这一项整个删掉。
+         *
+         * 上一版还留着一条只读的「运行中 · 已保活」状态行 —— 用户的意思
+         * 是连这一项都不要出现在设置里：保活本来就是引擎的固有行为，
+         * 没有可配的东西，摆一行状态只会让人以为"这里能调"。
+         * 运行状态在仪表盘顶部那颗大按钮上已经说得很清楚了。
+         */
 
         final EditText base = HudKit.input(host, "https://.../v1", 1, true);
         base.setText(AppState.apiBase());
@@ -247,15 +279,7 @@ public class PageSettings extends ScrollView {
                         LogStore.add("Setting: [分段回复] → " + (now ? "开" : "关"));
                     }
                 }));
-        c2.line();
-        c2.put("自动引用", "回复时带上被问的那条",
-                toggle(AppState.aiQuote(), new Runnable() {
-                    public void run() {
-                        boolean now = !AppState.aiQuote();
-                        AppState.setAiQuote(now);
-                        LogStore.add("Setting: [自动引用] → " + (now ? "开" : "关"));
-                    }
-                }));
+
         c2.line();
         c2.put("蓝字回复", "AI 回复发成蓝色气泡",
                 toggle(AppState.blueReply(), new Runnable() {
@@ -293,12 +317,16 @@ public class PageSettings extends ScrollView {
                 }));
 
         Card c3 = new Card(p, "提示词", false);
+        /*
+         * 第 4、5 条：这里只填「AI 人设」，聊天记录/时间/@/卡片协议
+         * 全部由引擎自己拼，不再让用户维护。
+         */
         TextView tip = Ui.tv(host);
-        tip.setText("{{count}} {{who}} {{group}} {{at}} {{uid}} {{now}}");
-        tip.setTextSize(9);
+        tip.setText("填写ai人设提示词");
+        tip.setTextSize(Palette.T_CAPTION);
         tip.setTextColor(Ui.INK_FAINT);
         c3.under(tip);
-        final EditText prompt = HudKit.input(host, "留空 = 默认", 5, false);
+        final EditText prompt = HudKit.input(host, "例如：你是一个话很少的人，回消息不超过十个字", 5, false);
         prompt.setText(AppState.promptAll());
         c3.under(prompt);
         c3.actions(
@@ -418,21 +446,33 @@ public class PageSettings extends ScrollView {
 
     private void buildData(LinearLayout p) {
         Card c1 = new Card(p, "本地日志", true);
-        c1.put("日志", "排查问题用；分类开关在日志页", null);
+        c1.put("日志", "本地保存APP运行时日志", null);
         c1.actions(
                 HudKit.action(host, "查看大小", false, new View.OnClickListener() {
                     public void onClick(View v) {
                         toast("日志 " + MediaCache.human(LogStore.totalSize()));
                     }
                 }),
-                HudKit.action(host, "删除", false, new View.OnClickListener() {
+                HudKit.action(host, "清空日志", false, new View.OnClickListener() {
                     public void onClick(View v) {
                         LogStore.deleteFile();
-                        toast("已删除");
+                        toast("日志已清空");
                     }
                 }));
 
         Card c2 = new Card(p, "媒体缓存", false);
+        /*
+         * 第 11 条：媒体缓存下面也显示占用空间，跟「消息缓存」那一行对齐。
+         *
+         * 那行原来写的是「本地存档消息，消息被撤回后依然可见」——
+         * liveArchive 那块小字显示的就是 "占用 X · 会话 N 个"。
+         * 这里照同一个规格给媒体缓存也来一行，并保留开关说明作为第二段。
+         */
+        liveMedia = Ui.tv(host);
+        liveMedia.setTextSize(Palette.T_CAPTION);
+        liveMedia.setTextColor(Ui.INK_FAINT);
+        liveMedia.setText("占用 " + MediaCache.human(MediaCache.bytes()));
+        c2.under(liveMedia);
         c2.put("缓存图片与封面", "关掉后不再主动下载",
                 toggle(AppState.mediaCache(), new Runnable() {
                     public void run() {
@@ -484,6 +524,25 @@ public class PageSettings extends ScrollView {
                         Archive.clearAll();
                         refreshLive();
                         toast("已清空（含防撤回原文）");
+                    }
+                }));
+
+        /*
+         * 第 3 条配套：隐藏的会话得能恢复。
+         *
+         * 「隐藏」是纯本地过滤，服务端不知道 —— 所以恢复也只能在这里。
+         * 不做「已隐藏列表逐个点」那套界面：隐藏本来就是为了不看见，
+         * 再列一遍反而碍事。给一个总数 + 一键清空就够了。
+         */
+        Card cHide = new Card(p, "隐藏的会话", false);
+        cHide.put("已隐藏", AppState.hiddenCount() + " 个（聊天页不显示）", null);
+        cHide.actions(
+                HudKit.action(host, "全部恢复", false, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        int n = AppState.hiddenCount();
+                        AppState.setHiddenRaw("");
+                        if (host != null) host.refreshChats();
+                        toast(n == 0 ? "没有隐藏的会话" : ("已恢复 " + n + " 个"));
                     }
                 }));
 
@@ -623,6 +682,9 @@ public class PageSettings extends ScrollView {
     private void refreshLive() {
         if (liveArchive != null) {
             try {
+                if (liveMedia != null) {
+                    liveMedia.setText("占用 " + MediaCache.human(MediaCache.bytes()));
+                }
                 liveArchive.setText("占用 " + MediaCache.human(Archive.bytes())
                         + " · 会话 " + Archive.loadConvs().size() + " 个"
                         + " · 防撤回原文 " + Archive.loadOrig().size() + " 条");

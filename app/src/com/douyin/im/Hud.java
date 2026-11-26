@@ -27,13 +27,13 @@ final class Hud {
     private Hud() { }
 
     /** 主色：和 App 的青色一致 */
-    static final int ACCENT = 0xFF25F4EE;
+    static final int ACCENT = Palette.PRIMARY;
     /** 成功/在线 */
-    static final int OK = 0xFF4FE3A0;
+    static final int OK = Palette.OK;
     /** 警示 */
-    static final int WARN = 0xFFFFB23E;
+    static final int WARN = Palette.WARN;
     /** 危险 */
-    static final int DANGER = 0xFFFF5C7A;
+    static final int DANGER = Palette.ERROR;
 
     static int alpha(int color, float f) {
         int a = (int) (((color >>> 24) & 0xFF) * f);

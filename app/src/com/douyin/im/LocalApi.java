@@ -1273,10 +1273,15 @@ public final class LocalApi {
          * 只有 App 里的「自动引用」开关开着才真挂上去 ——
          * 开关只存在 App 一处，插件永远传、App 决定用不用。
          */
+        /*
+         * 自动引用已按用户要求删除（m03698 第 4 条）。
+         *
+         * 保留 refId 这个变量并恒为 0 —— 下游一堆 `if (refId > 0)` 的分支
+         * 因此全部走「不带引用」那条路，一处都不用改，也不会留死代码。
+         * 插件传上来的 ref 直接忽略：引用框在群里容易让人误以为在吵架，
+         * 用户不要这个功能。
+         */
         long refId = 0L;
-        if (AppState.aiQuote()) {
-            try { refId = Long.parseLong(field(body, "ref")); } catch (Exception ignored) { }
-        }
         /*
          * 引用必须带 hint（RefMsgHint 的 JSON），否则服务端回 status=0 但把引用丢掉。
          * 插件只传 ref（被引用消息的 serverMsgId），这里补一个最小可用的 hint。

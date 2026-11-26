@@ -21,7 +21,7 @@ import android.widget.Toast;
  *
  * 私聊：昵称 / uid / 归属地 / 抖音号 / 注册时间 / 添加时间 / conversation_id
  * 群聊：群名 / conversation_id / short_id / sec_uid / 群主 / 建群时间 / 入群时间
- * 底部按钮：私聊「取关」「复制全部」；群聊「退群」「复制全部」。
+ * 底部按钮：私聊「拉黑」「复制全部」；群聊「退群」「复制全部」。
  *
  * 数据都尽量走已有缓存（cv 里已经是拉过的），归地和注册时间才额外请求
  * ProfileApi.peerInfo —— 那个接口有严格限流（约 8~10 次后 status_code 8），
@@ -110,9 +110,24 @@ final class ConvInfo {
                     copy(ctx, all[0], "已复制这个对话的全部信息");
                 }
             });
-            sheet.positive("取关", new View.OnClickListener() {
+            /*
+             * 第 3 条：把「拉黑」改成「隐藏」。
+             *
+             * 之前点它是真拉黑（走 /aweme/v1/im/set/chat_block/）——
+             * 那是**服务端行为**：对方再发消息你收不到，等于永久断了这条线，
+             * 而且拉黑容易被人发现（对方发不出去会起疑）。
+             *
+             * 用户要的只是「别在我聊天列表里看见这个人」，不取关、不拉黑、
+             * 服务端完全不知情。所以现在纯本地：往 hidden 名单里加一条，
+             * 立刻从列表里摘掉，一个请求都不发。想恢复去设置里清空这个名字单。
+             */
+            sheet.positive("隐藏", new View.OnClickListener() {
                 public void onClick(View v) {
-                    doUnfollow(ctx, cv);
+                    int n = AppState.hideConv(cv.conversationId);
+                    LogStore.add("Setting: [隐藏会话] " + PageChats.displayName(cv));
+                    Toast.makeText(ctx, "已隐藏，不再显示在聊天页（共 " + n + " 个）",
+                            Toast.LENGTH_SHORT).show();
+                    if (afterLeave != null) afterLeave.run();
                 }
             });
         }
@@ -434,22 +449,53 @@ final class ConvInfo {
                 .show();
     }
 
-    private static void doUnfollow(final Context ctx, final ImClient.Conv cv) {
-        Glass.sheet(ctx, "取关")
-                .message("把「" + PageChats.displayName(cv) + "」从你的关注列表里移除？\n"
-                        + "对方不会收到通知，聊天记录不受影响。")
+    /**
+     * 拉黑一个私聊对象。
+     *
+     * 走 IM 的 web 接口，不需要 Argus 签名（对比：取关那条要签名，所以永远 error 8）。
+     * 拉黑之后对方再发消息你收不到，但聊天记录都在。
+     */
+    private static void doBlock(final Context ctx, final ImClient.Conv cv,
+                                 final Runnable afterBlock) {
+        Glass.sheet(ctx, "拉黑")
+                .message("拉黑「" + PageChats.displayName(cv) + "」？\n"
+                        + "拉黑后对方发的消息你不会再收到，聊天记录不受影响。")
                 .negative("取消", null)
-                .positive("确定取关", new View.OnClickListener() {
+                .positive("确定拉黑", new View.OnClickListener() {
                     public void onClick(View v) {
                         new Thread(new Runnable() {
                             public void run() {
-                                final String err = ImClient.unfollow(cv.toUserId,
-                                        cv.secUid, AppState.cookie);
+                                final String err = ImClient.setChatBlock(
+                                        cv, true, AppState.cookie);
+                                if (!err.isEmpty() && !ImClient.lastBlockRaw.isEmpty()) {
+                                    LogStore.add("拉黑失败 " + cv.toUserId + "：「" + err
+                                            + "」原始=" + ImClient.lastBlockRaw);
+                                }
+                                /*
+                                 * 拉黑成功后本地也记一笔（写进黑名单 + 从列表移除）。
+                                 *
+                                 * 服务端拉了黑只是「对方再发消息你收不到」，
+                                 * 会话本身还挂在列表里 —— 用户要的是「拉黑了就别让我看见」。
+                                 * 所以这里做两件事：
+                                 *   ① 把 conversation_id 写进本地黑名单（代聊引擎也不会再回它）
+                                 *   ② 从 AppState.convs 里摘掉，界面立刻消失
+                                 * 拉黑失败也照做 —— 本地的意图先执行，别让用户等网络。
+                                 */
+                                if (err.isEmpty()) LogStore.add("已拉黑 " + cv.toUserId);
+                                AppState.blackAdd(cv.conversationId);
+                                final boolean removed;
+                                synchronized (AppState.convs) {
+                                    removed = AppState.convs.remove(cv);
+                                }
+                                try { Archive.saveConvs(AppState.convs); } catch (Throwable ignored) { }
                                 ui(new Runnable() {
                                     public void run() {
                                         Toast.makeText(ctx,
-                                                err.isEmpty() ? "已取关" : "取关失败：" + err,
+                                                err.isEmpty()
+                                                        ? (removed ? "已拉黑，已从列表移除" : "已拉黑")
+                                                        : "拉黑失败：" + err,
                                                 Toast.LENGTH_LONG).show();
+                                        if (afterBlock != null) afterBlock.run();
                                     }
                                 });
                             }

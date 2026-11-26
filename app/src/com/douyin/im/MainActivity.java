@@ -40,7 +40,7 @@ public class MainActivity extends android.app.Activity {
 
     private FrameLayout stage;
     private final View[] pages = new View[5];
-    private final Button[] tabs = new Button[5];
+    private Dock dock;
     private int cur = PAGE_HOME;
 
     /** dock 导航条，键盘弹出时要让路。 */
@@ -59,6 +59,7 @@ public class MainActivity extends android.app.Activity {
         sp = getSharedPreferences(AppState.SP, MODE_PRIVATE);
         AppCtx.init(getApplicationContext());
         AppState.init(this);
+        Stats.init(this);
         AppState.reload();
         /*
          * 用户 m02557 第 8 条：日志开关/上限以前存了却从来不读回来
@@ -90,10 +91,15 @@ public class MainActivity extends android.app.Activity {
 
         // ---- 底层极光 + 上层内容：所有玻璃都从这张底板上取样
         FrameLayout shell = new FrameLayout(this);
-        AuroraView aurora = new AuroraView(this);
-        shell.addView(aurora, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        Glass.bindBackdrop(aurora);
+        /*
+         * 底色：纯色，不再铺极光。
+         *
+         * 旧版底下是一张「几团彩色光晕叠在黑上」的极光位图，再让每块玻璃
+         * 从它取样。问题是取样出来的永远是同一片近黑深灰，卡片之间分不开，
+         * 而光晕本身又在不透明的地方抢戏 —— 两头不讨好。
+         * 现在底色就是 Palette.PAGE，层次全靠表面自己亮一档，见 Palette 的注释。
+         */
+        shell.setBackgroundColor(Palette.PAGE);
 
         LinearLayout root = new LinearLayout(this);
         rootBox = root;
@@ -123,49 +129,32 @@ public class MainActivity extends android.app.Activity {
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         }
 
-        // ---- 底部悬浮玻璃胶囊导航（真浮在内容上面，内容区自己留出底部空隙）
+        // ---- 底部悬浮导航条（5 个目的地，动效见 Dock）
         navWrap = new FrameLayout(this);
         FrameLayout.LayoutParams nwp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT);
         nwp.gravity = Gravity.BOTTOM;
-        nwp.setMargins(Ui.dp(this, 12), 0, Ui.dp(this, 12),
-                Ui.dp(this, 14) + sysBarHeight(this, "navigation_bar_height", 24));
+        nwp.setMargins(Ui.dp(this, 16), 0, Ui.dp(this, 16),
+                Ui.dp(this, 12) + sysBarHeight(this, "navigation_bar_height", 24));
         shell.addView(navWrap, nwp);
         // dock 会压住页面底部：给内容区垫一层等高的空白，滚到底也能看全
-        root.setPadding(0, 0, 0, Ui.dp(this, 72) + sysBarHeight(this, "navigation_bar_height", 24));
+        root.setPadding(0, 0, 0, Ui.dp(this, 84) + sysBarHeight(this, "navigation_bar_height", 24));
 
-        LinearLayout nav = new LinearLayout(this);
-        nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setGravity(Gravity.CENTER);
-        nav.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
-        nav.setBackground(Glass.drawable(this, Glass.NAV, true, nav));
-        nav.setElevation(Ui.dp(this, 12));
-        navWrap.addView(nav, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
-
-        String[] names = {"我的", "聊天", "发卡", "日志", "设置"};
-        for (int i = 0; i < names.length; i++) {
-            final int idx = i;
-            Button t = Ui.btn(this);
-            t.setText(names[i]);
-            t.setAllCaps(false);
-            t.setTextSize(12);
-            Ui.bold(t);
-            t.setMinHeight(Ui.dp(this, 42));
-            t.setMinimumHeight(Ui.dp(this, 42));
-            t.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 4), 0);
-            t.setStateListAnimator(null);
-            t.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) { gotoPage(idx); }
-            });
-            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.MATCH_PARENT, 1f);
-            tp.leftMargin = Ui.dp(this, i == 0 ? 0 : 3);
-            tp.rightMargin = Ui.dp(this, i == names.length - 1 ? 0 : 3);
-            nav.addView(t, tp);
-            tabs[i] = t;
-        }
+        String[] names = {"仪表盘", "聊天", "发送", "日志", "设置"};
+        Dock.Glyph[] glyphs = new Dock.Glyph[]{
+                dockGlyph(Ic.GRID),
+                dockGlyph(Ic.CHAT),
+                dockGlyph(Ic.SEND),
+                dockGlyph(Ic.DOC),
+                dockGlyph(Ic.GEAR)
+        };
+        dock = new Dock(this, names, glyphs);
+        dock.setOnSelect(new Dock.OnSelect() {
+            public void onSelect(int idx) { gotoPage(idx); }
+        });
+        navWrap.addView(dock, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 62)));
 
         gesture = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
@@ -231,7 +220,7 @@ public class MainActivity extends android.app.Activity {
              * 但导航条那 48dp 是系统自己画的、盖在我们内容之上，极光铺不到那儿，
              * 于是屏幕上就露出一条纯黑的带子 —— 用户说的「输入框下面小黑边」，
              * 就是这条窗口底色（截图里量出来正好是 rgb(8,9,13) = 0x08090C）。
-             * 现在改成透明，系统栏区域透出来的就是 AuroraView 的极光。
+             * 现在改成透明，系统栏区域透出来的就是窗口底下的 Palette.PAGE。
              */
             getWindow().setBackgroundDrawable(
                     new android.graphics.drawable.ColorDrawable(0x00000000));
@@ -356,12 +345,12 @@ public class MainActivity extends android.app.Activity {
                 head.setText("第一次用抖IM");
                 head.setTextSize(17);
                 Ui.bold(head);
-                head.setTextColor(0xFFF3F4F6);
+                head.setTextColor(Palette.INK);
                 box.addView(head, Ui.lp());
 
                 android.widget.TextView body = new android.widget.TextView(MainActivity.this);
                 body.setTextSize(13);
-                body.setTextColor(0xFF9BA2AE);
+                body.setTextColor(Palette.INK_DIM);
                 body.setLineSpacing(Ui.dp(MainActivity.this, 5), 1f);
                 body.setPadding(0, Ui.dp(MainActivity.this, 12), 0, 0);
                 body.setText("① 先在「我的」页完成登录\n"
@@ -390,63 +379,108 @@ public class MainActivity extends android.app.Activity {
     public void gotoPage(int idx) {
         int from = cur;
         cur = idx;
-        for (int i = 0; i < pages.length; i++) {
-            final boolean on = i == idx;
-            if (on) {
-                tabs[i].setBackground(Glass.drawable(this, Glass.PILL_PRIMARY, true, tabs[i]));
-            } else {
-                tabs[i].setBackground(null);
-            }
-            // 选中的那个 tab 是白玻璃，写深色字
-            tabs[i].setTextColor(on ? 0xFF101218 : 0xFF828B9C);
-        }
-        // ---- 页面切换动画：旧页淡出并轻微位移，新页淡入 + 从侧面滑入
+        // 只在「不是 dock 自己点出来的」时才同步高亮。
+        // 否则会二次调用 slideTo：from/to 都已是同一位置，动画空转、看不出位移。
+        if (dock != null && dock.selected() != idx) dock.setSelected(idx, from != idx);
+
+        /*
+         * 页面切换动画。
+         *
+         * 旧版是「旧页淡出并横移 40dp、新页从反方向滑 56dp 进来」，还带一个
+         * DecelerateInterpolator(1.6f)。位移把两个页面「推」出屏幕，
+         * 是 Android 2.x 的 TabHost 语汇 —— iOS 那边页面切换是**淡入淡出**
+         * 加一点点纵向位移，因为横向位移暗示「这些页是并列的一排」，
+         * 而底部 dock 的五个目的地是平级的，不该有方向感。
+         *
+         * 现在：旧页 120ms 淡出，新页 200ms 淡入 + 从 8dp 下方升上来。
+         * 位移只有 8dp，眼睛读到的只是「浮起来了一点」，不是「从右边来了」。
+         */
         final View in = pages[idx];
         if (from != idx && from >= 0 && from < pages.length) {
             final View out = pages[from];
-            final int dir = idx > from ? 1 : -1;
             out.animate().cancel();
-            out.animate().alpha(0f).translationX(-dir * Ui.dp(this, 40))
-                    .setDuration(140).start();
-            for (int i = 0; i < pages.length; i++) {
-                if (i != from && i != idx) pages[i].setVisibility(View.GONE);
-            }
-            in.setVisibility(View.VISIBLE);
-            in.setAlpha(0f);
-            in.setTranslationX(dir * Ui.dp(this, 56));
-            in.animate().cancel();
-            in.animate().alpha(1f).translationX(0f)
-                    .setDuration(220)
-                    .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
+            out.animate().alpha(0f).setDuration(120)
                     .withEndAction(new Runnable() {
                         public void run() {
                             out.setVisibility(View.GONE);
                             out.setAlpha(1f);
-                            out.setTranslationX(0f);
                         }
-                    })
+                    }).start();
+
+            for (int i = 0; i < pages.length; i++) {
+                if (i != from && i != idx) {
+                    pages[i].animate().cancel();
+                    pages[i].setVisibility(View.GONE);
+                    pages[i].setAlpha(1f);
+                }
+            }
+            in.setVisibility(View.VISIBLE);
+            in.setAlpha(0f);
+            in.setTranslationY(Ui.dp(this, 8));
+            in.animate().cancel();
+            in.animate().alpha(1f).translationY(0f)
+                    .setDuration(200)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
                     .start();
-            // 导航胶囊轻弹一下
-            final Button tb = tabs[idx];
-            tb.setScaleX(0.9f);
-            tb.setScaleY(0.9f);
-            tb.animate().scaleX(1f).scaleY(1f).setDuration(240)
-                    .setInterpolator(new android.view.animation.OvershootInterpolator(2.2f)).start();
         } else {
             for (int i = 0; i < pages.length; i++) {
+                pages[i].animate().cancel();
                 pages[i].setVisibility(i == idx ? View.VISIBLE : View.GONE);
                 pages[i].setAlpha(1f);
-                pages[i].setTranslationX(0f);
+                pages[i].setTranslationY(0f);
             }
         }
+        /*
+         * 页面自身的刷新等下一帧再跑。
+         *
+         * 日志页的 render() 要按「视口高度」决定显示多少行；刚切过去的那一刻
+         * 这个页面还没完成 measure/layout，getHeight() 是 0，按 0 算会把正文
+         * 拼得很长，之后布局按真实高度回来时滚动位置已经乱了。
+         * post 到下一帧，那时高度是真的。
+         */
+        final int target = idx;
+        stage.post(new Runnable() {
+            public void run() {
+                if (target == PAGE_HOME) home.refresh();
+                else if (target == PAGE_CHATS) chats.ensureLoaded();
+                else if (target == PAGE_LOG) logPage.render();
+                else if (target == PAGE_SET) settings.refreshCookie();
+                else if (target == PAGE_SEND) send.refreshConvs();
+            }
+        });
+        // 首页和设置不依赖视口高度，照旧同步刷，切过去立刻有内容
         if (idx == PAGE_HOME) home.refresh();
-        if (idx == PAGE_CHATS) chats.ensureLoaded();
-        if (idx == PAGE_LOG) logPage.render();
-        if (idx == PAGE_SET) {
-            // 悬浮球删了，只剩 cookie 回显要刷新
-            settings.refreshCookie();
+        if (idx == PAGE_SET) settings.refreshCookie();
+    }
+
+    /** dock 里的一个目的地：把 Ic 的线条图标包成 Dock 要的接口。 */
+    private static Dock.Glyph dockGlyph(final int glyph) {
+        return new Dock.Glyph() {
+            public void draw(android.graphics.Canvas c, float cx, float cy,
+                             float size, int color, boolean selected) {
+                Ic.draw(c, glyph, cx, cy, size, color);
+            }
+        };
+    }
+
+    // ------------------------------------------------------------ 引擎开关（首页大按钮 / 开关调）
+
+    /** 首页那颗大按钮「播放」→ 起引擎。 */
+    public void startEngineFromUi() {
+        if (!AppState.logged()) {
+            Toast.makeText(this, "先登录抖音", Toast.LENGTH_SHORT).show();
+            return;
         }
-        if (idx == PAGE_SEND) send.refreshConvs();
+        ensureEngine();
+        LogStore.add("▶ 手动启动监听");
+        home.refresh();
+    }
+
+    /** 首页那颗大按钮「暂停」→ 停引擎。 */
+    public void stopEngineFromUi() {
+        KeepAliveService.stop(this);
+        LogStore.add("⏸ 手动停止监听");
+        home.refresh();
     }
 
     // ------------------------------------------------------------ 页面回调
@@ -632,7 +666,15 @@ public class MainActivity extends android.app.Activity {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        // 退到后台就把计数落盘：不这么做，用户杀进程就丢一截
+        Stats.flush(true);
+    }
+
+    @Override
     protected void onDestroy() {
+        Stats.flush(true);
         KeepAliveService.setSink(null);
         if (dshTicker != null) {
             dshTicker.removeCallbacksAndMessages(null);
@@ -656,6 +698,13 @@ public class MainActivity extends android.app.Activity {
     }
 
     /** 给页面用的公开入口：手动刷新会话列表之后也要走一遍网页补昵称。 */
+    /** 让聊天页重新过滤一遍（隐藏/恢复会话之后调，第 3 条） */
+    public void refreshChats() {
+        if (chats != null) {
+            try { chats.refilter(); } catch (Throwable ignored) { }
+        }
+    }
+
     public void refreshNames() {
         try { refreshNamesByWeb(); } catch (Throwable ignored) { }
     }

@@ -30,7 +30,7 @@ public class PageSend extends ScrollView {
     public PageSend(MainActivity h) {
         super(h);
         host = h;
-        setBackgroundColor(0x00000000);
+        setBackgroundColor(Palette.PAGE);
         setFillViewport(true);
 
         LinearLayout root = new LinearLayout(h);
@@ -38,7 +38,7 @@ public class PageSend extends ScrollView {
         root.setPadding(Ui.dp(h, 20), Ui.statusBar(h) + Ui.dp(h, 14), Ui.dp(h, 20), Ui.dp(h, 30));
         addView(root);
 
-        root.addView(Ui.title(h, "发卡", "发送卡片，可手动修改json"));
+        root.addView(Ui.title(h, "发送", "JSON 可以自定义"));
 
         // ---- 会话
         LinearLayout c1 = Ui.card(h);
@@ -79,7 +79,7 @@ public class PageSend extends ScrollView {
         infoView.setTextSize(10);
         infoView.setTypeface(Typeface.MONOSPACE);
         infoView.setTextIsSelectable(true);
-        infoView.setTextColor(0xFFA6AEBF);
+        infoView.setTextColor(Palette.INK_DIM);
         infoView.setBackground(Glass.drawable(infoView.getContext(), Glass.CARD_INNER, true, infoView));
         infoView.setPadding(Ui.dp(h, 12), Ui.dp(h, 10), Ui.dp(h, 12), Ui.dp(h, 10));
         infoView.setText("未选择会话");
@@ -95,8 +95,7 @@ public class PageSend extends ScrollView {
         cardSpinner.setBackground(Glass.drawable(cardSpinner.getContext(), Glass.FIELD, true, cardSpinner));
         cardSpinner.setPopupBackgroundDrawable(Glass.drawable(cardSpinner.getContext(), Glass.PANEL, true, cardSpinner));
         cardSpinner.setPadding(Ui.dp(h, 12), Ui.dp(h, 4), Ui.dp(h, 12), Ui.dp(h, 4));
-        cardSpinner.setAdapter(new ArrayAdapter<String>(h,
-                R.layout.spinner_row, Cards.PRESET_NAMES));
+        darkSpinner(cardSpinner, Cards.PRESET_NAMES);
         c2.addView(cardSpinner, Ui.lp());
         cardSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
@@ -109,7 +108,7 @@ public class PageSend extends ScrollView {
         hintView = Ui.tv(h);
         hintView.setTextSize(11);
         hintView.setTextIsSelectable(true);
-        hintView.setTextColor(0xFFA6AEBF);
+        hintView.setTextColor(Palette.INK_DIM);
         hintView.setPadding(0, Ui.dp(h, 8), 0, Ui.dp(h, 2));
         c2.addView(hintView, Ui.lp());
 
@@ -136,8 +135,8 @@ public class PageSend extends ScrollView {
         jsonEdit = Ui.edit(h);
         jsonEdit.setTextSize(11);
         jsonEdit.setTypeface(Typeface.MONOSPACE);
-        jsonEdit.setTextColor(0xFFF4F6FA);
-        jsonEdit.setHintTextColor(0xFF737C8E);
+        jsonEdit.setTextColor(Palette.INK);
+        jsonEdit.setHintTextColor(Palette.INK_FAINT);
         jsonEdit.setMinLines(5);
         jsonEdit.setGravity(Gravity.TOP | Gravity.START);
         jsonEdit.setHint("{\"aweType\":700,\"text\":\"…\"}");
@@ -173,7 +172,7 @@ public class PageSend extends ScrollView {
         statusView.setTextSize(11);
         statusView.setTypeface(Typeface.MONOSPACE);
         statusView.setTextIsSelectable(true);
-        statusView.setTextColor(0xFFA6AEBF);
+        statusView.setTextColor(Palette.INK_DIM);
         statusView.setBackground(Glass.drawable(statusView.getContext(), Glass.LOG_BOX, true, statusView));
         statusView.setPadding(Ui.dp(h, 12), Ui.dp(h, 10), Ui.dp(h, 12), Ui.dp(h, 10));
         statusView.setMinLines(3);
@@ -193,13 +192,123 @@ public class PageSend extends ScrollView {
      * 现在先把当前选中的 conversation_id 记下来（prior 优先，其次 SharedPreferences），
      * 重建后按 id 找回去；找不到才退到第一条。
      */
+
+    /**
+     * 给 Spinner 套上深色下拉行。
+     *
+     * 系统 Spinner 弹出的下拉是个 ListPopupWindow，行用的是
+     * {@code android.R.layout.simple_spinner_dropdown_item} —— 白底黑字。
+     * setPopupBackgroundDrawable 只改外面那层框，行自己的背景在国内 ROM 上
+     * 依然是白的，所以点开来是「黑框里一排白条」。
+     *
+     * 这里换成一个自己写的 Adapter：行 = 一个透明的 TextView，
+     * 颜色跟着 Palette 走。收起状态用 spinner_row.xml（已经是透明的）。
+     */
+    private static void darkSpinner(Spinner sp, String[] items) {
+        sp.setAdapter(new DarkAdapter(sp.getContext(), items));
+    }
+
+    /** Spinner 的深色适配器：收起行和下拉行都用同一套样式。 */
+    private static final class DarkAdapter extends android.widget.BaseAdapter {
+        private final android.content.Context ctx;
+        private final String[] items;
+
+        DarkAdapter(android.content.Context c, String[] items) {
+            this.ctx = c;
+            this.items = items == null ? new String[0] : items;
+        }
+
+        public int getCount() { return items.length; }
+        public Object getItem(int i) { return i >= 0 && i < items.length ? items[i] : null; }
+        public long getItemId(int i) { return i; }
+
+        public View getView(int pos, View convert, android.view.ViewGroup parent) {
+            android.widget.TextView t = make(convert, parent);
+            t.setText(items[pos]);
+            t.setTextColor(Palette.INK);
+            t.setTextSize(Palette.T_BODY);
+            return t;
+        }
+
+        @Override
+        public View getDropDownView(int pos, View convert, android.view.ViewGroup parent) {
+            android.widget.TextView t = make(convert, parent);
+            t.setText(items[pos]);
+            t.setTextSize(Palette.T_BODY);
+            /*
+             * 下拉行：透明底 + 触摸高亮。
+             *
+             * 需要一个 selector 才能让「手指按在哪一行」看得出来，
+             * 但 selector 是 XML，这里直接用 StateListDrawable 拼一个。
+             */
+            android.graphics.drawable.StateListDrawable sl =
+                    new android.graphics.drawable.StateListDrawable();
+            android.graphics.drawable.ColorDrawable pressed =
+                    new android.graphics.drawable.ColorDrawable(Palette.BLOCK);
+            android.graphics.drawable.ColorDrawable normal =
+                    new android.graphics.drawable.ColorDrawable(0x00000000);
+            sl.addState(new int[]{android.R.attr.state_pressed}, pressed);
+            sl.addState(new int[]{}, normal);
+            t.setBackground(sl);
+            t.setTextColor(Palette.INK);
+            t.setPadding(Ui.dp(ctx, 16), Ui.dp(ctx, 12), Ui.dp(ctx, 16), Ui.dp(ctx, 12));
+            return t;
+        }
+
+        private android.widget.TextView make(View convert, android.view.ViewGroup parent) {
+            android.widget.TextView t;
+            if (convert instanceof android.widget.TextView) {
+                t = (android.widget.TextView) convert;
+            } else {
+                t = Ui.tv(ctx);
+                t.setSingleLine(true);
+                t.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                t.setMinHeight(Ui.dp(ctx, 48));
+            }
+            Ui.font(t);
+            return t;
+        }
+    }
+
     public void refreshConvs() {
         String prior = sendConvId;
         if (prior == null || prior.isEmpty()) {
             prior = AppState.sp().getString("sendConv", "");
         }
         ArrayAdapter<ImClient.Conv> a = new ArrayAdapter<ImClient.Conv>(host,
-                R.layout.spinner_row, AppState.convs);
+                android.R.layout.simple_spinner_item, AppState.convs) {
+            @Override
+            public View getView(int pos, View convert, android.view.ViewGroup parent) {
+                android.widget.TextView t = convert instanceof android.widget.TextView
+                        ? (android.widget.TextView) convert : Ui.tv(host);
+                ImClient.Conv c = getItem(pos);
+                t.setText(c == null ? "（没有会话）" : PageChats.displayName(c));
+                t.setTextColor(Palette.INK);
+                t.setTextSize(Palette.T_BODY);
+                t.setSingleLine(true);
+                t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                t.setMinHeight(Ui.dp(host, 44));
+                t.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                t.setPadding(0, 0, 0, 0);
+                Ui.font(t);
+                return t;
+            }
+
+            @Override
+            public View getDropDownView(int pos, View convert, android.view.ViewGroup parent) {
+                android.widget.TextView t = convert instanceof android.widget.TextView
+                        ? (android.widget.TextView) convert : Ui.tv(host);
+                ImClient.Conv c = getItem(pos);
+                t.setText(c == null ? "（没有会话）" : PageChats.displayName(c));
+                t.setTextColor(Palette.INK);
+                t.setTextSize(Palette.T_BODY);
+                t.setSingleLine(true);
+                t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                t.setPadding(Ui.dp(host, 16), Ui.dp(host, 12), Ui.dp(host, 16), Ui.dp(host, 12));
+                Ui.font(t);
+                return t;
+            }
+        };
         restoring = true;
         convSpinner.setAdapter(a);
         int at = -1;

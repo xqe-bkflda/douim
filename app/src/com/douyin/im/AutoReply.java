@@ -123,7 +123,7 @@ public class AutoReply {
         }
     }
 
-    /** 统计：收到一条 */
+    /** 统计：收到一条（同时记进可持久化的 Stats） */
     private void statOnRecv(long sec) {
         statRecv.incrementAndGet();
         synchronized (statHour) {
@@ -131,12 +131,17 @@ public class AutoReply {
             int h = hourOf(sec);
             if (h >= 0 && h < 24) statHour[h]++;
         }
+        Stats.onRecv();
     }
 
-    /** 统计：发出去一条 */
+    /** 统计：发出去一条（只在成功时记进持久化统计） */
     private void statOnSent(boolean ok) {
-        if (ok) statSent.incrementAndGet();
-        else statFail.incrementAndGet();
+        if (ok) {
+            statSent.incrementAndGet();
+            Stats.onSent();
+        } else {
+            statFail.incrementAndGet();
+        }
     }
 
     /** 跨天清零（只在读或写的时候顺手做） */
@@ -374,6 +379,16 @@ public class AutoReply {
     public void refreshConvs(boolean z) {
         try {
             java.util.List<com.douyin.im.ImClient.Conv> listConversations = this.client.listConversations();
+            /*
+             * 拉回来是空的时候，**不要清空已有列表**。
+             *
+             * 以前直接走 else 打一句「会话列表为空（token 可能失效）」，
+             * 但拉空的原因可能是服务端偶发返回空壳（比如 limit 传大了，
+             * 实测 limit>50 会静默返回 status=0 + 4 字节空 body），
+             * 跟 token 一点关系都没有。这时候把手上那份好列表清掉才是真的坏事。
+             *
+             * 现在：有数据就替换，没数据就保留上一份，只在日志里记一句。
+             */
             if (listConversations != null && !listConversations.isEmpty()) {
                 this.convs.clear();
                 this.convs.addAll(listConversations);
@@ -410,7 +425,13 @@ public class AutoReply {
                 }
                 return;
             }
-            say("   ⚠️ 会话列表为空（token 可能失效）");
+            /*
+             * 拉空时的提示改得准确些 —— 别一上来就怪 token。
+             * 最常见的原因是服务端偶发空响应（limit 超限、风控抽样），
+             * 其次是网络，token 失效反而是少数。
+             */
+            say("   ⚠️ 这次没拉到会话（保留上一次的 " + this.convs.size() + " 个）"
+                    + " · 多半是服务端偶发空响应，不是 token 问题");
         } catch (java.lang.Exception e2) {
             say("   ⚠️ 拉会话列表失败：" + e2);
         }

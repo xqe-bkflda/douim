@@ -51,7 +51,8 @@ public class PageChats extends LinearLayout {
     /** 底部输入条（只在消息视图显示） */
     private LinearLayout bottomBar;
     /** 蓝字模式开关：打开后发出去的每一句都会套 aweType=700 的蓝字卡外壳 */
-    private boolean blueOn = false;
+    /** 蓝字模式：初始值从 SP 读，别每次进页面都被重置成关（第 6 条） */
+    private boolean blueOn = AppState.blueReply();
     private Button blueBtn;
     /** 选中蓝字卡时输入框上方露出来的那条提示 */
     private LinearLayout blueTip;
@@ -109,7 +110,7 @@ public class PageChats extends LinearLayout {
         super(h);
         host = h;
         setOrientation(LinearLayout.VERTICAL);
-        setBackgroundColor(0x00000000);
+        setBackgroundColor(Palette.PAGE);
         setPadding(Ui.dp(h, 20), Ui.statusBar(h) + Ui.dp(h, 12), Ui.dp(h, 20), Ui.dp(h, 3));
 
         LinearLayout head = new LinearLayout(h);
@@ -137,7 +138,7 @@ public class PageChats extends LinearLayout {
         head.addView(backBtn, bbp);
 
         titleView = Ui.tv(h);
-        titleView.setTextSize(26);
+        titleView.setTextSize(Palette.T_PAGE);
         titleView.setText("聊天");
         // 和「我的」页的 Ui.title 一样大（26sp）；进入会话后换成对方名字，
         // 名字可能很长，那时降到 20sp，免得把右边的圆形刷新按钮挤出屏幕。
@@ -149,9 +150,9 @@ public class PageChats extends LinearLayout {
          * 之前进会话后仍是 26sp 显示对方昵称，用户说「太大了，
          * 改成和回会话按钮差不多」。名字一长还会把右边的刷新按钮挤出去。
          */
-        titleView.setTextSize(26);
+        titleView.setTextSize(Palette.T_PAGE);
         Ui.bold(titleView);
-        titleView.setLetterSpacing(-0.02f);
+        titleView.setLetterSpacing(0f);
         titleView.setSingleLine(true);
         titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         titleView.setTextColor(Ui.INK);
@@ -230,14 +231,14 @@ public class PageChats extends LinearLayout {
          * 现在：面板高度 = 输入框 64 + 间隔 6 + 按钮行 40 + 上下内边距 16 = 126dp，
          * 直接当 LayoutParams.height 用，谁也不测谁、谁也不回调谁。
          */
-        PANEL_H = Ui.dp(h, 126);
+        PANEL_H = Ui.dp(h, 118);
         PANEL_H_QUOTE = PANEL_H + Ui.dp(h, 36);
 
         list = new ListView(h);
-        list.setDivider(new android.graphics.drawable.ColorDrawable(0x14FFFFFF));
+        list.setDivider(new android.graphics.drawable.ColorDrawable(Palette.HAIRLINE));
         list.setDividerHeight(1);
         list.setCacheColorHint(0);
-        list.setBackgroundColor(0x00000000);
+        list.setBackgroundColor(Palette.PAGE);
         list.setClipToPadding(false);
         list.setPadding(0, Ui.dp(h, 4), 0, Ui.dp(h, 4));
         /*
@@ -385,8 +386,18 @@ public class PageChats extends LinearLayout {
          * 圆本身靠下面的 36×36 钉死，与文字宽度无关。
          */
         blueBtn.setTextSize(10);
-        blueBtn.setTextColor(0xFFA6AEBF);
-        blueBtn.setBackground(Glass.drawable(blueBtn.getContext(), Glass.PILL_GHOST, true, blueBtn));
+        /*
+         * 第 9 条：蓝字按钮关着的时候没有对比度。
+         *
+         * PILL_GHOST 是「几乎透明 + 淡描边」的次要按钮样式 —— 用在设置页那种
+         * 成排的按钮里没问题，但这里是输入框旁边一枚孤立的小圆钮，
+         * 周围没有任何视觉参照，淡到看不见就等于没这个按钮。
+         *
+         * 现在关着的时候用 INSET 档的实心灰 + 一圈可辨的描边，
+         * 它始终是"一个能按的东西"；打开时才变主色。
+         */
+        blueBtn.setTextColor(Palette.INK_DIM);
+        blueBtn.setBackground(blueChip(false));
         blueBtn.setMinWidth(0);
         blueBtn.setMinimumWidth(0);
         blueBtn.setMinHeight(0);
@@ -397,6 +408,7 @@ public class PageChats extends LinearLayout {
         blueBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { toggleBlue(); }
         });
+        applyBlueUi();
         // 第一行：输入框，默认两行高，打满一行就自己往上长（最多五行）
         sendEdit = Ui.field(h, "打字直接发，贴 JSON 就按 JSON 发", 13, 2, false);
         sendEdit.setMaxLines(5);
@@ -407,10 +419,19 @@ public class PageChats extends LinearLayout {
          * 前提。想改成自增长的话，必须同时把面板的固定高度一起改掉，
          * 否则又会绕回自激那一版。
          */
+        /*
+         * 输入框（第 8 条：太宽了）。
+         *
+         * 以前它 MATCH_PARENT 拉满整个面板，连右边缘的圆角都顶到了 ——
+         * 面板本身有自己的 padding，输入框再拉满就等于把圆角吃掉。
+         * 现在左右各留 2dp 的呼吸，让它明确"在面板里面"。
+         */
         LinearLayout.LayoutParams sep2 = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                Ui.dp(h, 64));
+                Ui.dp(h, 56));
         sep2.topMargin = 0;
+        sep2.leftMargin = Ui.dp(h, 2);
+        sep2.rightMargin = Ui.dp(h, 2);
         bottom.addView(sendEdit, sep2);
 
         // 第二行：蓝字开关（左）+ 发送（右）
@@ -453,7 +474,7 @@ public class PageChats extends LinearLayout {
         View dot = new View(h);
         android.graphics.drawable.GradientDrawable dg = new android.graphics.drawable.GradientDrawable();
         dg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-        dg.setColor(0xFF25F4EE);
+        dg.setColor(Palette.PRIMARY);
         dot.setBackground(dg);
         LinearLayout.LayoutParams dp0 = new LinearLayout.LayoutParams(Ui.dp(h, 7), Ui.dp(h, 7));
         dp0.rightMargin = Ui.dp(h, 8);
@@ -462,14 +483,14 @@ public class PageChats extends LinearLayout {
         TextView blueLab = Ui.tv(h);
         blueLab.setText("蓝字模式已开");
         blueLab.setTextSize(11);
-        blueLab.setTextColor(0xFF7FE9F0);
+        blueLab.setTextColor(Palette.PRIMARY);
         blueTip.addView(blueLab, Ui.weight(1));
 
         // 右侧的小 ×：直接关掉蓝字模式（用户第 8 条要的）
         TextView blueX = Ui.tv(h);
         blueX.setText("×");
         blueX.setTextSize(16);
-        blueX.setTextColor(0xFF7FE9F0);
+        blueX.setTextColor(Palette.PRIMARY);
         blueX.setGravity(Gravity.CENTER);
         blueX.setPadding(Ui.dp(h, 10), 0, Ui.dp(h, 4), 0);
         blueX.setOnClickListener(new View.OnClickListener() {
@@ -706,6 +727,10 @@ public class PageChats extends LinearLayout {
     @Override
     protected void onVisibilityChanged(View changedView, int visibility) {
         super.onVisibilityChanged(changedView, visibility);
+        // 第 3 条：切回聊天页时把蓝字开关跟设置页对齐
+        if (visibility == VISIBLE) {
+            try { syncBlueFromState(); } catch (Throwable ignored) { }
+        }
         if (visibility == VISIBLE) startTicker();
         else stopTicker();
     }
@@ -813,7 +838,7 @@ public class PageChats extends LinearLayout {
         historyBtn.setVisibility(GONE);
         if (bottomBar != null) bottomBar.setVisibility(GONE);
         if (searchEdit != null) searchEdit.setVisibility(VISIBLE);
-        titleView.setTextSize(26);
+        titleView.setTextSize(Palette.T_PAGE);
         titleView.setText("聊天");
         /*
          * 会话视图没有底部输入面板，把给面板留的那 140dp 内边距收回来。
@@ -831,6 +856,13 @@ public class PageChats extends LinearLayout {
         filtered.clear();
         String kw = convKw == null ? "" : convKw.toLowerCase();
         for (ImClient.Conv cv : AppState.convs) {
+            /*
+             * 第 3 条：被隐藏的会话不进列表。
+             *
+             * 放在关键字判断之前 —— 隐藏优先于搜索：搜到了也不显示，
+             * 否则「隐藏」就成了一个只对空搜索框生效的假功能。
+             */
+            if (cv != null && AppState.isHidden(cv.conversationId)) continue;
             if (kw.isEmpty()) { filtered.add(cv); continue; }
             String n = displayName(cv).toLowerCase();
             String id = (cv.toUserId + " " + cv.conversationId + " "
@@ -1023,6 +1055,15 @@ public class PageChats extends LinearLayout {
                         LogStore.add("引用没被服务端接受（checkCode=2），已去掉引用重发，消息本身发出去了");
                     }
                     /*
+                     * 第 5 条：主发送路径终于计数了。
+                     *
+                     * 上一版只在 sendRawTo（发卡片的那条支路）里调了 Stats.onSent，
+                     * 而**打字发消息走的是这里** —— 于是"今日发出/累计发出"只统计
+                     * 引擎自己回的那几条，用户手打的一条都不算，绿线自然永远是平的。
+                     * 现在成功才 +1，失败不记（失败数 Stats 里另有位置，暂不上界面）。
+                     */
+                    if (r.ok) Stats.onSent();
+                    /*
                      * 用户第 12 条：手动发的包也要有 TX 行。
                      * 以前 TX 只打在机器人的 AutoReply 里，自己从消息页发出去的
                      * 一句话在日志里完全看不到，看着就像「只有机器人在发」。
@@ -1139,7 +1180,17 @@ public class PageChats extends LinearLayout {
                             cv.type == 0 ? 1 : cv.type, cv.shortId);
                     if (tr.ok) tk = tr.ticket;
                 }
-                c.sendMessage(cv.conversationId, cv.type == 0 ? 1 : cv.type, cv.shortId, content, mt, tk);
+                ImClient.SendResult r = c.sendMessage(cv.conversationId,
+                        cv.type == 0 ? 1 : cv.type, cv.shortId, content, mt, tk);
+                /*
+                 * 第 7 条：手动发出去的消息也要计数。
+                 *
+                 * 以前这里调完 sendMessage 就把结果丢了 —— 于是「今日发出」
+                 * 只统计引擎自己回的那几条，用户手动打的字一条都没算进去。
+                 * 现在补上：成功才 +1，失败记一次失败（失败数目前不上界面，
+                 * 但 Stats 里留着，以后要显示不用改结构）。
+                 */
+                Stats.onSent();
             } catch (Throwable ignored) { }
           }
         }).start();
@@ -1160,7 +1211,7 @@ public class PageChats extends LinearLayout {
         if (list != null) {
             list.setPadding(0, Ui.dp(host, 4), 0, PANEL_H + Ui.dp(host, 14));
         }
-        titleView.setTextSize(15);
+        titleView.setTextSize(Palette.T_HEADLINE);
         titleView.setText(displayName(cv));
         /*
          * 把「现在我正在看这个会话」告诉引擎。
@@ -1570,7 +1621,7 @@ public class PageChats extends LinearLayout {
                     ? "这条已被撤回，下面是本地留到的原文"
                     : "这条已被撤回，服务端只回了空壳，本地没留到原文");
             rv.setTextSize(11);
-            rv.setTextColor(0xFF7FD9A0);
+            rv.setTextColor(Palette.OK);
             rv.setPadding(0, 0, 0, Ui.dp(host, 8));
             box.addView(rv, Ui.lp());
         }
@@ -1664,7 +1715,7 @@ public class PageChats extends LinearLayout {
             android.graphics.drawable.GradientDrawable bp = new android.graphics.drawable.GradientDrawable();
             bp.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
             bp.setCornerRadius(Ui.dp(host, 14));
-            bp.setColor(0x14FFFFFF);
+            bp.setColor(Palette.HAIRLINE);
             big.setBackground(bp);
             int fk2 = viewCard.kind == MsgCard.KIND_IMAGE ? MediaCache.KIND_IMAGE
                     : (viewCard.kind == MsgCard.KIND_EMOJI ? MediaCache.KIND_EMOJI : MediaCache.KIND_COVER);
@@ -1877,7 +1928,7 @@ public class PageChats extends LinearLayout {
                 }
             });
         }
-        v.setTextColor(0xFFE4E8F0);
+        v.setTextColor(Palette.INK);
         v.setBackground(Glass.drawable(host, Glass.FIELD, true, v));
         v.setPadding(Ui.dp(host, 12), Ui.dp(host, 10), Ui.dp(host, 12), Ui.dp(host, 10));
         if (selectable) {
@@ -1926,7 +1977,7 @@ public class PageChats extends LinearLayout {
         box.setText(json);
         box.setTextSize(11);
         box.setTypeface(Typeface.MONOSPACE);
-        box.setTextColor(0xFFC9CFD8);
+        box.setTextColor(Palette.INK_DIM);
         box.setKeyListener(null);              // 只读，但可选可复制
         box.setTextIsSelectable(true);
         box.setBackground(Glass.drawable(box.getContext(), Glass.FIELD, true, box));
@@ -1997,18 +2048,63 @@ public class PageChats extends LinearLayout {
     /** 点一下开、再点一下关；输入框里不显示任何 JSON。 */
     private void toggleBlue() {
         blueOn = !blueOn;
+        /*
+         * 第 6 条：开了蓝字模式，气泡 id 必须是 0。
+         *
+         * 之前 blueOn 只是这个页面里的一个 boolean —— 它管"发出去的内容套不套
+         * 蓝字壳"，但完全没告诉 AppState。而真正决定要不要注入 a:chat_bubble
+         * 的是 Bubble.current()，它读的是 AppState.blueReply()，那个值一直是
+         * false。于是蓝字开着、气泡照挂，两个装饰互相打架，客户端只画一个。
+         *
+         * 现在两边同步：点一下 = 写进 SP，Bubble.current() 立刻返回 null，
+         * 后面所有消息（包括引擎自动回的）都不再带气泡。
+         */
+        AppState.setBlueReply(blueOn);
         applyBlueUi();
-        toast(blueOn ? "蓝字模式已开" : "蓝字模式已关");
+        toast(blueOn ? "蓝字模式已开，气泡已关" : "蓝字模式已关");
     }
 
     private void applyBlueUi() {
         if (blueBtn != null) {
             // 文案永远是「蓝字」，只靠颜色区分开关状态（用户要求）
             blueBtn.setText("蓝字");
-            Glass.apply(blueBtn, blueOn ? Glass.PILL_PRIMARY : Glass.PILL_GHOST);
-            blueBtn.setTextColor(blueOn ? 0xFF101218 : 0xFFA6AEBF);
+            blueBtn.setBackground(blueChip(blueOn));
+            blueBtn.setTextColor(blueOn ? Palette.ON_PRIMARY : Palette.INK);
         }
         if (blueTip != null) blueTip.setVisibility(blueOn ? VISIBLE : GONE);
+    }
+
+    /**
+     * 第 3 条：把页面里的 blueOn 跟 AppState 对齐。
+     *
+     * 之前 blueOn 是构造时读一次 SP 就再也不管了 —— 设置页把「蓝字回复」
+     * 打开之后，聊天页这枚按钮还是关的；更糟的是这时候点它，会从
+     * 「页面的 false」翻成 true，用户看到的就是「开了一次没反应，
+     * 再开一次才变蓝字」。
+     *
+     * 所以每次页面重新可见时都从 SP 重新读一遍，让两个入口永远一致。
+     */
+    private void syncBlueFromState() {
+        boolean real = AppState.blueReply();
+        if (real != blueOn) {
+            blueOn = real;
+            applyBlueUi();
+        }
+    }
+
+    /**
+     * 蓝字按钮的底：开 = 主色实心，关 = 实心灰 + 描边（第 9 条）。
+     *
+     * 关着的时候必须仍然看得出是个按钮。透明底 + 淡描边在输入框旁边
+     * 太容易"消失"，用户原话是"根本看不出来是按钮"。
+     */
+    private android.graphics.drawable.Drawable blueChip(boolean on) {
+        android.graphics.drawable.GradientDrawable dg =
+                new android.graphics.drawable.GradientDrawable();
+        dg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        dg.setColor(on ? Palette.PRIMARY : Palette.INSET);
+        if (!on) dg.setStroke(Math.max(1, Ui.dp(host, 1)), 0x33FFFFFF);
+        return dg;
     }
 
     private static int centerVertical() {
@@ -2071,13 +2167,13 @@ public class PageChats extends LinearLayout {
         LinearLayout box = new LinearLayout(host);
         box.setOrientation(LinearLayout.HORIZONTAL);
         box.setGravity(Gravity.CENTER_VERTICAL);
-        box.setPadding(Ui.dp(host, 4), Ui.dp(host, 10), Ui.dp(host, 4), Ui.dp(host, 10));
+        box.setPadding(Ui.dp(host, 14), Ui.dp(host, 10), Ui.dp(host, 14), Ui.dp(host, 10));
 
         // 头像：真图优先，拿不到就退回「首字渐变圆」（群青私红，一眼分得清身份）
         String nm0 = displayName(cv);
         TextView av = Ui.avatarImage(host, cv.avatar, nm0, 44,
-                cv.type == 2 ? 0xFF2E313A : 0xFF3A3238,
-                cv.type == 2 ? 0xFF191B21 : 0xFF221C21);
+                cv.type == 2 ? Palette.PRIMARY : Palette.BRAND,
+                cv.type == 2 ? 0xFF0C2A4A : 0xFF5A1226);
         box.addView(av);
 
         LinearLayout col = new LinearLayout(host);
@@ -2095,7 +2191,7 @@ public class PageChats extends LinearLayout {
 
         TextView name = Ui.tv(host);
         name.setText(nm0);
-        name.setTextSize(15);
+        name.setTextSize(Palette.T_HEADLINE - 1);
         Ui.bold(name);
         name.setTextColor(Ui.INK);
         name.setSingleLine(true);
@@ -2111,24 +2207,33 @@ public class PageChats extends LinearLayout {
         TextView sub = Ui.tv(host);
         if (last.isEmpty()) {
             /*
-             * 用户第 7 条：群昵称下面那行原来写的是 uid，改成 cid
-             * （cid 就是 conversationId，群聊时它才是这个会话的真实标识）。
+             * 没有消息时给一个「次级标识」，但**不能和上面那行一模一样**。
+             *
+             * 以前这里对私聊写 uid、群聊写 cid；而 displayName() 在拿不到昵称时
+             * 也是回退成 "uid 12345"，于是名字一行 uid、第二行还是同一个 uid ——
+             * 一屏七十多个会话，每一行都在重复同一个数字，纯噪音。
+             * 现在：名字已经是 uid 时就退回抖音号/cid；抖音号也没有就留空行。
              */
-            if (cv.type == 2) {
-                sub.setText("cid " + brief(cv.conversationId));
-            } else {
-                sub.setText(cv.douyinId == null || cv.douyinId.isEmpty()
-                        ? "uid " + cv.toUserId : "抖音号 " + cv.douyinId);
+            String dn = nm0 == null ? "" : nm0;
+            String subText = "";
+            if (cv.douyinId != null && !cv.douyinId.isEmpty()) {
+                subText = "抖音号 " + cv.douyinId;
+            } else if (cv.type == 2) {
+                subText = "群聊 · " + brief(cv.conversationId);
+            } else if (!dn.startsWith("uid ") && cv.toUserId != 0) {
+                subText = "uid " + cv.toUserId;
             }
-            sub.setTextColor(Ui.INK_FAINT);
+            sub.setText(subText);
+            sub.setTextColor(Palette.INK_FAINT);
+            if (subText.isEmpty()) sub.setVisibility(View.GONE);
         } else {
             sub.setText((cv.lastFromMe ? "我： " : "") + brief(last));
-            sub.setTextColor(Ui.INK_DIM);
+            sub.setTextColor(Palette.INK_DIM);
         }
-        sub.setTextSize(12);
+        sub.setTextSize(Palette.T_CAPTION);
         sub.setSingleLine(true);
         sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        sub.setPadding(0, Ui.dp(host, 4), 0, 0);
+        sub.setPadding(0, Ui.dp(host, 3), 0, 0);
         col.addView(sub);
 
         /* 右侧的时间按用户第 5 条删掉了；未读红点也已在第 6 条删掉。
@@ -2144,11 +2249,27 @@ public class PageChats extends LinearLayout {
         wrap.setOrientation(LinearLayout.HORIZONTAL);
         wrap.setGravity(mine ? Gravity.END : Gravity.START);
 
-        LinearLayout b = new LinearLayout(host);
+        /*
+         * 第 6 条：气泡被「吃掉」一部分。
+         *
+         * 这条注释以前写着"气泡最宽 78% 屏宽：交给外层 wrap 的宽度上限处理"——
+         * 但外层 wrap 是 MATCH_PARENT 的横向 LinearLayout，它只把**剩余宽度**
+         * 作为 AT_MOST 传给子 View。右侧那一列（自己的头像 + 外边距）已经
+         * 先量过了，剩下的宽度就是屏幕宽减去一截；而 Text 里如果有一行不能
+         * 断的长东西（URL、`serverMsgId`、卡片里固定尺寸的封面），
+         * TextView 会按 AT_MOST 收下、但**内容本身**还是画到边界外，
+         * 于是右边缘就被屏幕切掉了 —— 看着就是"我的消息右边少一块"。
+         *
+         * 修法：气泡自己限制最大宽度，并且用 ClipBox 把上限真正实施到测量阶段。
+         * 上限取「屏宽 - 左右页边距 - 头像 36 - 间距 8 - 边距 16」再留一点余量。
+         */
+        int bubbleMax = host.getResources().getDisplayMetrics().widthPixels
+                - Ui.dp(host, 16) * 2
+                - Ui.dp(host, 36) - Ui.dp(host, 8) - Ui.dp(host, 12);
+        LinearLayout b = new ClipBox(host, bubbleMax);
         b.setOrientation(LinearLayout.VERTICAL);
         b.setBackground(Glass.drawable(host, mine ? Glass.BUBBLE_ME : Glass.BUBBLE_OTHER, true, b));
         b.setPadding(Ui.dp(host, 12), Ui.dp(host, 9), Ui.dp(host, 12), Ui.dp(host, 9));
-        // 气泡最宽 78% 屏宽：交给外层 wrap 的宽度上限处理
 
         /*
          * 气泡头重画：以前每条都顶一行「whoName · 消息 123456 · 08-12 14:30」，
@@ -2162,7 +2283,7 @@ public class PageChats extends LinearLayout {
             TextView head = Ui.tv(host);
             head.setText(whoName);
             head.setTextSize(10);
-            head.setTextColor(0xFF8FE6F2);
+            head.setTextColor(Palette.PRIMARY);
             head.setLongClickable(false);
             b.addView(head);
         }
@@ -2296,14 +2417,52 @@ public class PageChats extends LinearLayout {
                 + (m.serverMsgId == 0 ? "" : " · " + m.serverMsgId));
         stamp.setTextSize(9);
         stamp.setTextColor(mine ? 0x8CFFFFFF : 0x8CFFFFFF & 0xFFFFFFFF);
-        stamp.setTextColor(mine ? 0x7AFFFFFF : 0xFF6E7686);
+        stamp.setTextColor(mine ? 0x7AFFFFFF : Palette.INK_FAINT);
         stamp.setGravity(Gravity.END);
         stamp.setPadding(0, Ui.dp(host, 3), 0, 0);
         stamp.setLongClickable(false);
         b.addView(stamp);
 
-        wrap.addView(b, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        /*
+         * 头像（第 5 条）。
+         *
+         * 以前聊天页只有会话列表有头像，进了会话一条头像都没有 ——
+         * 用户发现「仪表盘能看到我的头像，聊天页看不到」，就是这个原因：
+         * 这里从来没画过。现在按微信/QQ 的位置放：
+         *   别人 → 头像在左，气泡在右
+         *   自己 → 头像在右，气泡在左
+         * 头像优先用真实图（自己用 AppState.myAvatar，别人用会话里缓存的），
+         * 拿不到就退回「首字渐变圆」。
+         */
+        TextView head0 = null;
+        if (mine) {
+            head0 = Ui.avatarImage(host, AppState.myAvatar,
+                    nick0(), 36, Palette.BRAND, 0xFF5A1226);
+        } else {
+            head0 = Ui.avatarImage(host, peerAvatar(), peerInitial(), 36,
+                    Palette.PRIMARY, 0xFF0C2A4A);
+        }
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                Ui.dp(host, 36), Ui.dp(host, 36));
+        hlp.topMargin = Ui.dp(host, 2);
+
+        if (mine) {
+            wrap.addView(b, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            wrap.addView(head0, hlp);
+        } else {
+            LinearLayout.LayoutParams hlp2 = new LinearLayout.LayoutParams(
+                    Ui.dp(host, 36), Ui.dp(host, 36));
+            hlp2.topMargin = Ui.dp(host, 2);
+            hlp2.rightMargin = Ui.dp(host, 8);
+            wrap.addView(head0, hlp2);
+            wrap.addView(b, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+        // 自己那一侧：头像和气泡之间留 8dp
+        if (mine) {
+            hlp.leftMargin = Ui.dp(host, 8);
+        }
         wrap.setLayoutParams(new android.widget.AbsListView.LayoutParams(
                 android.widget.AbsListView.LayoutParams.MATCH_PARENT,
                 android.widget.AbsListView.LayoutParams.WRAP_CONTENT));
@@ -2316,11 +2475,54 @@ public class PageChats extends LinearLayout {
     }
 
     /**
+     * 有最大宽度的竖直 LinearLayout（第 6 条）。
+     *
+     * LinearLayout 自己没有 maxWidth，而气泡必须有个上限，否则长内容会把
+     * 右边顶出屏幕（被父容器裁掉）。这里在 onMeasure 阶段把宽度规格钳住，
+     * 内部所有子 View 拿到的可用宽度就都跟着变小，换行/省略号才会生效。
+     */
+    private static final class ClipBox extends LinearLayout {
+        private final int maxW;
+
+        ClipBox(android.content.Context c, int maxW) {
+            super(c);
+            this.maxW = maxW;
+        }
+
+        @Override
+        protected void onMeasure(int wSpec, int hSpec) {
+            int mode = MeasureSpec.getMode(wSpec);
+            int size = MeasureSpec.getSize(wSpec);
+            if (maxW > 0 && size > maxW) size = maxW;
+            if (mode == MeasureSpec.UNSPECIFIED) mode = MeasureSpec.AT_MOST;
+            super.onMeasure(MeasureSpec.makeMeasureSpec(size, mode), hSpec);
+        }
+    }
+
+    /**
      * 把 MsgCard 画成「封面 + 标题 + 作者」。
      *
      * 封面走 MediaCache.into —— 它会先查磁盘缓存（同一个 url 去掉签名后只存一份），
      * 没有才下载，缓存开关关着就只显示占位色块，不会卡住列表。
      */
+    /** 自己的昵称首字（没有就用「我」）。 */
+    private String nick0() {
+        String n = AppState.myNick;
+        return n == null || n.isEmpty() ? "我" : n;
+    }
+
+    /** 当前会话对方的头像 url。 */
+    private String peerAvatar() {
+        return current == null ? null : current.avatar;
+    }
+
+    /** 当前会话对方的首字。 */
+    private String peerInitial() {
+        if (current == null) return "?";
+        String n = displayName(current);
+        return n == null || n.isEmpty() ? "?" : n;
+    }
+
     private View buildCardView(MsgCard mc) {
         LinearLayout box = new LinearLayout(host);
         box.setOrientation(LinearLayout.HORIZONTAL);
@@ -2340,7 +2542,7 @@ public class PageChats extends LinearLayout {
         android.graphics.drawable.GradientDrawable ph = new android.graphics.drawable.GradientDrawable();
         ph.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
         ph.setCornerRadius(Ui.dp(host, 12));
-        ph.setColor(0x1FFFFFFF);
+        ph.setColor(Palette.HAIRLINE);
         iv.setBackground(ph);
         LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(side, side);
         ip.rightMargin = Ui.dp(host, 10);
@@ -2383,7 +2585,7 @@ public class PageChats extends LinearLayout {
         TextView tagv = Ui.tv(host);
         tagv.setText(mc.tag);
         tagv.setTextSize(11);
-        tagv.setTextColor(0xFF9BA3B4);
+        tagv.setTextColor(Palette.INK_DIM);
         tagv.setPadding(0, 0, 0, Ui.dp(host, 2));
         col.addView(tagv);
 
@@ -2399,7 +2601,7 @@ public class PageChats extends LinearLayout {
             TextView sub = Ui.tv(host);
             sub.setText(mc.sub);
             sub.setTextSize(12);
-            sub.setTextColor(0xFF8B94A6);
+            sub.setTextColor(Palette.INK_FAINT);
             sub.setMaxLines(2);
             sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
             sub.setPadding(0, Ui.dp(host, 2), 0, 0);

@@ -47,7 +47,7 @@ final class HudKit {
         t.setText(label);
         t.setTextSize(14);
         Ui.font(t);
-        t.setTextColor(0xFFEDF2F8);
+        t.setTextColor(Palette.INK);
         col.addView(t);
 
         if (desc != null && !desc.isEmpty()) {
@@ -55,7 +55,7 @@ final class HudKit {
             dv.setText(desc);
             dv.setTextSize(10);
             Ui.font(dv);
-            dv.setTextColor(0xFF68738A);
+            dv.setTextColor(Palette.INK_FAINT);
             dv.setPadding(0, Ui.dp(c, 2), 0, 0);
             col.addView(dv);
         }
@@ -72,7 +72,7 @@ final class HudKit {
 
     /** 一行只读信息（左边标签，右边值）。 */
     static LinearLayout info(Context c, String label, String value) {
-        return info(c, label, value, 0xFFEDF2F8);
+        return info(c, label, value, Palette.INK);
     }
 
     static LinearLayout info(Context c, String label, String value, int valueColor) {
@@ -89,7 +89,7 @@ final class HudKit {
     static View hairline(Context c) {
         View v = new View(c);
         GradientDrawable gd = new GradientDrawable();
-        gd.setColor(0x14FFFFFF);
+        gd.setColor(Palette.HAIRLINE);
         v.setBackground(gd);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, Ui.dp(c, 1) / 2));
@@ -107,61 +107,16 @@ final class HudKit {
      * 用系统 Switch 的问题是它的拇指和轨道颜色跟着主题走，在这个深色 HUD 里
      * 显得很突兀；自己画能精确控制 —— 开启时整条轨道变青色 + 轻微发光。
      */
-    static final class Toggle extends View {
-        private final PaintBox box = new PaintBox();
-        private boolean on;
-        private Runnable onChange;
-        private final int w, h;
-
-        static final class PaintBox {
-            android.graphics.Paint track = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-            android.graphics.Paint knob = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        }
-
+    /**
+     * HUD 开关 —— 现在就是 {@link Switch} 的子类，只为兼容旧调用点。
+     *
+     * 老版本这里是个「胶囊轨道 + 方块滑块 + 青色发光描边」的自绘 HUD 控件。
+     * 那是 HUD 语言，跟现在的系统控件语言不搭。视觉整套交给 Switch
+     * （iOS 规格：51×31 轨道 + 白色圆滑块），这里只保留旧的名字和方法。
+     */
+    static final class Toggle extends Switch {
         Toggle(Context c) {
             super(c);
-            float d = c.getResources().getDisplayMetrics().density;
-            w = Math.round(44 * d);
-            h = Math.round(24 * d);
-            setClickable(true);
-            setOnClickListener(new OnClickListener() {
-                public void onClick(View v) {
-                    on = !on;
-                    invalidate();
-                    if (onChange != null) onChange.run();
-                }
-            });
-        }
-
-        void setOn(boolean v) { on = v; invalidate(); }
-        boolean isOn() { return on; }
-        void onChange(Runnable r) { onChange = r; }
-
-        @Override
-        protected void onMeasure(int wSpec, int hSpec) {
-            setMeasuredDimension(w, h);
-        }
-
-        @Override
-        protected void onDraw(android.graphics.Canvas cv) {
-            float d = getResources().getDisplayMetrics().density;
-            float r = h;
-            // 轨道：开=青色半透明发光，关=很淡的白
-            android.graphics.RectF rf = new android.graphics.RectF(0, 0, w, h);
-            box.track.setStyle(android.graphics.Paint.Style.FILL);
-            box.track.setColor(on ? Hud.alpha(Hud.ACCENT, 0.30f) : 0x14FFFFFF);
-            cv.drawRoundRect(rf, r / 2f, r / 2f, box.track);
-            box.track.setStyle(android.graphics.Paint.Style.STROKE);
-            box.track.setStrokeWidth(Math.max(1f, d * 0.8f));
-            box.track.setColor(on ? Hud.alpha(Hud.ACCENT, 0.9f) : 0x28FFFFFF);
-            cv.drawRoundRect(rf, r / 2f, r / 2f, box.track);
-            // 滑块
-            float pad = d * 3f;
-            float ks = h - pad * 2f;
-            float kx = on ? w - pad - ks : pad;
-            box.knob.setColor(on ? 0xFF9FFBFF : 0xFF7A8598);
-            cv.drawRoundRect(new android.graphics.RectF(kx, pad, kx + ks, pad + ks),
-                    ks / 2.4f, ks / 2.4f, box.knob);
         }
     }
 
@@ -221,10 +176,10 @@ final class HudKit {
                 TextView t = items.get(i);
                 if (sel) {
                     t.setBackground(Glass.drawable(t.getContext(), Glass.PILL_PRIMARY, false, t));
-                    t.setTextColor(0xFF101218);
+                    t.setTextColor(Palette.ON_PRIMARY);
                 } else {
                     t.setBackground(null);
-                    t.setTextColor(0xFFA6B0C0);
+                    t.setTextColor(Palette.INK_DIM);
                 }
                 Ui.bold(t);
             }
@@ -248,8 +203,8 @@ final class HudKit {
         e.setTextSize(12);
         if (mono) e.setTypeface(android.graphics.Typeface.MONOSPACE);
         else Ui.font(e);
-        e.setTextColor(0xFFD8E0EA);
-        e.setHintTextColor(0xFF5A6478);
+        e.setTextColor(Palette.INK);
+        e.setHintTextColor(Palette.INK_FAINT);
         e.setSingleLine(false);
         e.setMinLines(minLines);
         e.setGravity(Gravity.TOP | Gravity.START);
@@ -270,7 +225,7 @@ final class HudKit {
         b.setAllCaps(false);
         b.setTextSize(11);
         Ui.bold(b);
-        b.setTextColor(primary ? 0xFF06121A : 0xFFC6D0DE);
+        b.setTextColor(primary ? Palette.ON_PRIMARY : Palette.INK);
         float d = c.getResources().getDisplayMetrics().density;
         b.setBackground(Glass.drawable(c,
                 primary ? Glass.PILL_PRIMARY : Glass.PILL_GHOST, false, b));

@@ -43,6 +43,13 @@ public final class AppState {
     }
 
 
+    /** 改自己的昵称：内存 + 落盘（第 14 条，点头像改昵称用） */
+    public static void setMyNick(String nick) {
+        myNick = nick == null ? "" : nick;
+        if (sp != null) sp.edit().putString("selfName", myNick).apply();
+        ImClient.selfNameCache = myNick;
+    }
+
     /** uid → 昵称 的内存缓存（同一进程内不重复请求） */
     private static final java.util.HashMap<String, String> NAME_CACHE =
             new java.util.HashMap<String, String>();
@@ -679,8 +686,28 @@ public final class AppState {
     }
 
     /** 插件真正拿到的提示词 = 用户写的那段 + 一条按开关生成的 [fd] 规则 */
+    /**
+     * 发给模型的完整提示词（第 4 条重做）。
+     *
+     * 以前这里返回的是 promptAll()，也就是**用户那个框里的全文**。
+     * 那个框里塞着聊天记录格式、时间、@ 语法、卡片协议一大堆 ——
+     * 用户想改一句人设，得在两百字里找到能改的那一句，还容易把
+     * [[card:26]] 那段 JSON 示例改坏。
+     *
+     * 现在分成两段，各管各的：
+     *   ① 协议段：{@link #DEFAULT_PROMPT_ALL}，**引擎自己拼**，用户看不到也改不着。
+     *      聊天记录格式、{{now}}、@ 语法、卡片协议全在里面。
+     *   ② 人设段：用户在框里填的那几句话，原样接在后面。
+     *
+     * 顺序很重要：先给协议（怎么说、能发什么），再给人设（用什么语气说）。
+     * 反过来的话模型会把人设当成"内容"复述出来。
+     */
     public static String effectivePrompt() {
-        String base = promptAll();
+        StringBuilder sb = new StringBuilder(DEFAULT_PROMPT_ALL);
+        String persona = promptAll();
+        if (persona != null && !persona.trim().isEmpty()) {
+            sb.append("\n\n【你的人设】\n").append(persona.trim());
+        }
         String rule;
         if (fdSplit()) {
             rule = "需要分成几段说的时候，每段前面加 [fd]，写成 [fd]第一句 换行 [fd]第二句，"
@@ -689,14 +716,27 @@ public final class AppState {
             rule = "不要使用 [fd]，也不要把一条回复拆成好几条发。"
                     + "一次只回一条消息，把想说的都写在这一条里。";
         }
-        return base + "\n" + rule;
+        return sb.append("\n").append(rule).toString();
     }
 
-    /** 合并后的提示词（空则用默认） */
+    /**
+     * 用户填的**人设**提示词（第 4 条）。
+     *
+     * 这个框只放"你是什么样的人、怎么说话"，不再放聊天记录格式和卡片协议 ——
+     * 那些是引擎的事，见 {@link #effectivePrompt()} 里的 DEFAULT_PROMPT_ALL。
+     *
+     * 空串 = 没有人设，不报错。
+     */
     public static String promptAll() {
-        if (sp == null) return DEFAULT_PROMPT_ALL;
+        if (sp == null) return "";
         String v = sp.getString("promptAll", "");
-        return v == null || v.isEmpty() ? DEFAULT_PROMPT_ALL : v;
+        return v == null ? "" : v;
+    }
+
+    /** 有没有填过人设 */
+    public static boolean hasPersona() {
+        String p = promptAll();
+        return p != null && !p.trim().isEmpty();
     }
 
     /**
@@ -718,9 +758,8 @@ public final class AppState {
             String all = sp.getString("promptAll", "");
             if (all != null && !all.isEmpty()) return all;
         }
-        if (sp == null) return DEFAULT_PROMPT_HEAD;
-        String v = sp.getString("promptHead", "");
-        return v == null || v.isEmpty() ? DEFAULT_PROMPT_HEAD : v;
+        // 协议段固定，不再从磁盘读 —— 见 effectivePrompt() 的注释
+        return DEFAULT_PROMPT_HEAD;
     }
 
     /** 同 setPromptAll：空串不写，否则会把整段提示词抹掉 */
@@ -733,9 +772,8 @@ public final class AppState {
             String all = sp.getString("promptAll", "");
             if (all != null && !all.isEmpty()) return "";
         }
-        if (sp == null) return DEFAULT_PROMPT_TAIL;
-        String v = sp.getString("promptTail", "");
-        return v == null || v.isEmpty() ? DEFAULT_PROMPT_TAIL : v;
+        // 结尾那段协议也是固定的；人设由 effectivePrompt() 拼进去
+        return DEFAULT_PROMPT_TAIL;
     }
 
     public static void setPromptTail(String v) {
@@ -755,6 +793,68 @@ public final class AppState {
 
     public static void setWhitelistRaw(String raw) {
         if (sp != null) sp.edit().putString("whitelist", raw == null ? "" : raw.trim()).apply();
+    }
+
+    // ---------------------------------------------------------- 隐藏的会话（第 3 条）
+
+    /**
+     * 被本地隐藏的会话 id（逗号/换行分隔）。
+     *
+     * 和黑名单是两件事，别混：
+     *   黑名单 = 代聊引擎不回它（业务逻辑）
+     *   隐藏   = 聊天页列表里不显示它（界面过滤）
+     *
+     * 用户第 3 条的原话是「不在聊天页显示，不会取关啥的」—— 纯本地过滤，
+     * 一个请求都不发，服务端完全不知道。想恢复随时清空这份名单。
+     */
+    public static String hiddenRaw() {
+        return sp == null ? "" : sp.getString("hidden", "");
+    }
+
+    public static void setHiddenRaw(String raw) {
+        if (sp != null) sp.edit().putString("hidden", raw == null ? "" : raw.trim()).apply();
+    }
+
+    public static boolean isHidden(String convId) {
+        if (convId == null || convId.isEmpty()) return false;
+        for (String one : hiddenRaw().split("[,，\\s]+")) {
+            if (!one.isEmpty() && one.equals(convId.trim())) return true;
+        }
+        return false;
+    }
+
+    /** 隐藏一个会话；返回隐藏后的条数 */
+    public static int hideConv(String convId) {
+        String id = convId == null ? "" : convId.trim();
+        if (id.isEmpty()) return 0;
+        if (isHidden(id)) return hiddenRaw().split("[,，\\s]+").length;
+        String cur = hiddenRaw();
+        setHiddenRaw(cur.trim().isEmpty() ? id : cur.trim() + "," + id);
+        ImClient.Conv drop = null;
+        for (ImClient.Conv cv : convs) {
+            if (cv != null && id.equals(cv.conversationId)) { drop = cv; break; }
+        }
+        if (drop != null) convs.remove(drop);
+        return hiddenRaw().split("[,，\\s]+").length;
+    }
+
+    /** 取消隐藏一个会话 */
+    public static void unhideConv(String convId) {
+        String id = convId == null ? "" : convId.trim();
+        StringBuilder sb = new StringBuilder();
+        for (String one : hiddenRaw().split("[,，\\s]+")) {
+            if (one.isEmpty() || one.equals(id)) continue;
+            if (sb.length() > 0) sb.append(',');
+            sb.append(one);
+        }
+        setHiddenRaw(sb.toString());
+    }
+
+    /** 已隐藏多少个（设置页显示用） */
+    public static int hiddenCount() {
+        int n = 0;
+        for (String one : hiddenRaw().split("[,，\\s]+")) if (!one.isEmpty()) n++;
+        return n;
     }
 
     // ---------------------------------------------------------- 黑名单

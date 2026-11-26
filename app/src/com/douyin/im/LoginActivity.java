@@ -32,12 +32,21 @@ public class LoginActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
 
-        // 极光底板 + 透明内容：登录页也是玻璃风格，别一进来就跳出深色方块
+        /*
+         * 登录页也要先把 AppState 拉起来。
+         *
+         * 之前这里从来没调过 init/reload —— 于是 AppState.sp() 是 null、
+         * AppState.cookie 是空串。表现就是：明明本地存着 cookie，
+         * 「整段粘贴 Cookie」那个框永远是空的，用户每次都得回去翻 F12。
+         * 现在先 init 再读盘，下面那段自动填充才有东西可填。
+         */
+        AppCtx.init(getApplicationContext());
+        AppState.init(this);
+        AppState.reload();
+
+        // 纯色底：登录页跟主界面同一套表面色，别再单独铺一张极光
         android.widget.FrameLayout shell = new android.widget.FrameLayout(this);
-        AuroraView aurora = new AuroraView(this);
-        shell.addView(aurora, new android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+        shell.setBackgroundColor(Palette.PAGE);
 
         ScrollView sv = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
@@ -110,6 +119,22 @@ public class LoginActivity extends Activity {
         cookieBox.setHintTextColor(Ui.INK_FAINT);
         cookieBox.setBackground(Glass.drawable(this, Glass.FIELD, false, cookieBox));
         cookieBox.setPadding(dp(14), dp(12), dp(14), dp(12));
+        /*
+         * 测试构建才自动把本地 cookie 填进输入框。
+         *
+         * 这是开发期省事的开关（见 BuildConfig.DEBUG_AUTOFILL_COOKIE），
+         * 正式包里它是关的 —— 一整串 sessionid 明晃晃铺在一个可编辑输入框里，
+         * 截个图、录个屏、递给人看一眼就漏了。用户要重新注入就自己粘贴。
+         */
+        if (BuildConfig.DEBUG_AUTOFILL_COOKIE) {
+            try {
+                String saved = AppState.cookie;
+                if (saved != null && !saved.trim().isEmpty()) {
+                    cookieBox.setText(saved);
+                    cookieBox.setSelection(saved.length());
+                }
+            } catch (Throwable ignored) { }
+        }
         LinearLayout.LayoutParams cbp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -225,7 +250,7 @@ public class LoginActivity extends Activity {
         b.setAllCaps(false);
         b.setTextSize(12);
         // 主按钮是白玻璃，字要走深色；次按钮是深玻璃，字是白的
-        b.setTextColor(kind == Glass.PILL_PRIMARY ? 0xFF101218 : 0xFFFFFFFF);
+        b.setTextColor(kind == Glass.PILL_PRIMARY ? Palette.ON_PRIMARY : Palette.INK);
         b.setStateListAnimator(null);
         b.setBackground(Glass.drawable(this, kind, false, b));
         b.setMinHeight(dp(42));
@@ -345,14 +370,14 @@ public class LoginActivity extends Activity {
         head.setText(ok ? "抓取成功" : "抓取失败");
         head.setTextSize(13);
         Ui.bold(head);
-        head.setTextColor(ok ? 0xFF7FD9A0 : 0xFFFF9AA8);
+        head.setTextColor(ok ? Palette.OK : 0xFFFF9AA8);
         box.addView(head);
 
         final TextView body = Ui.tv(this);
         body.setText(log == null ? "" : log);
         body.setTextSize(11);
         body.setTypeface(android.graphics.Typeface.MONOSPACE);
-        body.setTextColor(0xFFE4E8F0);
+        body.setTextColor(Palette.INK);
         body.setTextIsSelectable(true);
         body.setLongClickable(true);
         // 长按整段复制：选中一小段和复制全部分开两个手势，报告错的时候更方便
