@@ -2,7 +2,7 @@
 
 > 抖音私信的第三方 Android 客户端。接 DSH 或外部 API 做 AI 代聊，带防撤回、账号资料查询、卡片发包。
 >
-> **v3.2.3** · 纯 aapt2 + javac 构建，零第三方依赖
+> **v3.2.6** · 纯 aapt2 + javac 构建，零第三方依赖
 
 ---
 
@@ -133,8 +133,8 @@ dsh plugin --profile web add ~/.dsh/dsh-go/plugins/local-douyin-im
 ## 安装
 
 ```bash
-# 直接装 v3.2.3
-adb install douim-v3.2.3.apk
+# 直接装 v3.2.6
+adb install douim-v3.2.6.apk
 ```
 
 或者把 APK 传到手机上点安装。
