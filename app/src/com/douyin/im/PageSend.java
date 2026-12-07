@@ -549,6 +549,8 @@ public class PageSend extends ScrollView {
                     }
                     ImClient.SendResult r = c.sendMessage(cv.conversationId, cv.type,
                             cv.shortId, content, send.messageType, tk);
+                    // 发卡页发出去的也算「发出」（和聊天页 / 引擎 / LocalApi 一致）
+                    if (r.ok) Stats.onSent();
                     if (!r.ok && (r.httpStatus == 2 || r.checkCode == 2)) {
                         ImClient.TicketResult t = c.getTicket(cv.conversationId, cv.type, cv.shortId);
                         if (t.ok) {

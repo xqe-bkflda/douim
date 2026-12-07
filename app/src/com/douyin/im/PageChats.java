@@ -51,8 +51,8 @@ public class PageChats extends LinearLayout {
     /** 底部输入条（只在消息视图显示） */
     private LinearLayout bottomBar;
     /** 蓝字模式开关：打开后发出去的每一句都会套 aweType=700 的蓝字卡外壳 */
-    /** 蓝字模式：初始值从 SP 读，别每次进页面都被重置成关（第 6 条） */
-    private boolean blueOn = AppState.blueReply();
+    /** 蓝字：只管「我自己发的字」，跟设置页的 AI 蓝字回复是两个独立开关（m02622） */
+    private boolean blueOn = AppState.blueSelf();
     private Button blueBtn;
     /** 选中蓝字卡时输入框上方露出来的那条提示 */
     private LinearLayout blueTip;
@@ -855,7 +855,16 @@ public class PageChats extends LinearLayout {
     public void refilter() {
         filtered.clear();
         String kw = convKw == null ? "" : convKw.toLowerCase();
-        for (ImClient.Conv cv : AppState.convs) {
+        /*
+         * 快照遍历：隐藏会话时 hideConv 会从 convs 里 remove，后台刷新线程
+         * 又会 clear/addAll。直接遍历共享的 ArrayList 会 ConcurrentModificationException
+         * —— 就是「隐藏一个会话再切页就崩」（m07806-4）。
+         */
+        final java.util.List<ImClient.Conv> snapRefilter;
+        synchronized (AppState.convs) {
+            snapRefilter = new java.util.ArrayList<ImClient.Conv>(AppState.convs);
+        }
+        for (ImClient.Conv cv : snapRefilter) {
             /*
              * 第 3 条：被隐藏的会话不进列表。
              *
@@ -2049,19 +2058,18 @@ public class PageChats extends LinearLayout {
     private void toggleBlue() {
         blueOn = !blueOn;
         /*
-         * 第 6 条：开了蓝字模式，气泡 id 必须是 0。
+         * m02622：这枚按钮只管「我自己发的字」，写 blueSelf，不再碰 blueReply。
          *
-         * 之前 blueOn 只是这个页面里的一个 boolean —— 它管"发出去的内容套不套
-         * 蓝字壳"，但完全没告诉 AppState。而真正决定要不要注入 a:chat_bubble
-         * 的是 Bubble.current()，它读的是 AppState.blueReply()，那个值一直是
-         * false。于是蓝字开着、气泡照挂，两个装饰互相打架，客户端只画一个。
+         * 以前这里写的是 AppState.setBlueReply(blueOn)，和设置页的
+         * 「蓝字回复」共用同一个键 —— 于是聊天页一开，AI 发的字也跟着变蓝；
+         * 设置页一开，我自己发的字也变蓝。拆成 blueSelf 之后两边各管各的。
          *
-         * 现在两边同步：点一下 = 写进 SP，Bubble.current() 立刻返回 null，
-         * 后面所有消息（包括引擎自动回的）都不再带气泡。
+         * 气泡避让是「任一蓝字开着就关」：blueSelf 或 blueReply 开着
+         * Bubble.current() 都返回 null，免得蓝字卡和气泡同时挂客户端只画一个。
          */
-        AppState.setBlueReply(blueOn);
+        AppState.setBlueSelf(blueOn);
         applyBlueUi();
-        toast(blueOn ? "蓝字模式已开，气泡已关" : "蓝字模式已关");
+        toast(blueOn ? "我的蓝字已开，气泡已关" : "我的蓝字已关");
     }
 
     private void applyBlueUi() {
@@ -2075,17 +2083,13 @@ public class PageChats extends LinearLayout {
     }
 
     /**
-     * 第 3 条：把页面里的 blueOn 跟 AppState 对齐。
+     * m02622：页面重新可见时，把这枚按钮跟「我自己发的字」开关对齐。
      *
-     * 之前 blueOn 是构造时读一次 SP 就再也不管了 —— 设置页把「蓝字回复」
-     * 打开之后，聊天页这枚按钮还是关的；更糟的是这时候点它，会从
-     * 「页面的 false」翻成 true，用户看到的就是「开了一次没反应，
-     * 再开一次才变蓝字」。
-     *
-     * 所以每次页面重新可见时都从 SP 重新读一遍，让两个入口永远一致。
+     * 以前这里读的是 blueReply（设置页的 AI 开关），设置页一动就把聊天页
+     * 按钮也改了。现在只读 blueSelf —— 设置页怎么切都不影响这枚按钮。
      */
     private void syncBlueFromState() {
-        boolean real = AppState.blueReply();
+        boolean real = AppState.blueSelf();
         if (real != blueOn) {
             blueOn = real;
             applyBlueUi();

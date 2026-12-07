@@ -204,7 +204,59 @@ public class MainActivity extends android.app.Activity {
             chats.postDelayed(new Runnable() {
                 public void run() { chats.ensureLoaded(); }
             }, 300);
+            // 昵称 / 头像缓存改成常驻：不再只在聊天页可见时才补（m07806-2）
+            startCacheTicker();
         }
+    }
+
+    /*
+     * m07806-2：会话昵称 / 头像的缓存以前挂在聊天页（PageChats 可见才跑），
+     * 用户停在别的页时新会话就一直是 uid、没有头像。这里加一个常驻 ticker，
+     * 跟当前在哪个页无关，定时把缺的昵称 / 头像补上。hydrateConvAvatars 本身
+     * 幂等（有头像的会跳过），NickWeb 内部有 busy 队列，重复触发不会叠加请求。
+     */
+    private android.os.Handler cacheTicker;
+    private volatile boolean caching = false;
+    private static final long CACHE_MS = 12000L;
+
+    private void startCacheTicker() {
+        if (cacheTicker != null) return;
+        cacheTicker = new android.os.Handler(getMainLooper());
+        cacheTicker.postDelayed(new Runnable() {
+            public void run() {
+                cacheConvsOnce();
+                if (cacheTicker != null) cacheTicker.postDelayed(this, CACHE_MS);
+            }
+        }, 4000L);
+    }
+
+    private void cacheConvsOnce() {
+        if (caching || !AppState.logged()) return;
+        final java.util.List<ImClient.Conv> snap;
+        synchronized (AppState.convs) {
+            if (AppState.convs.isEmpty()) return;
+            snap = new java.util.ArrayList<ImClient.Conv>(AppState.convs);
+        }
+        caching = true;
+        // 昵称走 WebView，必须在主线程（NickWeb.fetch 内部已 post 到主线程）
+        try { refreshNamesByWeb(); } catch (Throwable ignored) { }
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    if (AppState.client != null) {
+                        AppState.client.hydrateConvAvatars(snap);
+                        runOnUiThread(new Runnable() {
+                            public void run() {
+                                try { chats.refilter(); } catch (Throwable ignored) { }
+                            }
+                        });
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    caching = false;
+                }
+            }
+        }, "conv-cache").start();
     }
 
     /**
@@ -359,6 +411,34 @@ public class MainActivity extends android.app.Activity {
                         + "点进任意一个会话就能看消息，\n"
                         + "长按某条消息可以取它的内容、或原样发出去。");
                 box.addView(body, Ui.lp());
+
+                /*
+                 * m07806-3：首次弹窗里加「复制 douim 插件下载地址」。
+                 * 用户装了插件才能让 AI 代聊；地址放在这里随手复制，不用去翻 README。
+                 */
+                android.widget.TextView link = new android.widget.TextView(MainActivity.this);
+                final String PLUGIN_URL = "https://github.com/xqe-bkflda/douyinIM_for_dsh";
+                link.setText("douim 插件下载地址：" + PLUGIN_URL);
+                link.setTextSize(Palette.T_TINY);
+                link.setTextColor(Palette.PRIMARY);
+                link.setPadding(0, Ui.dp(MainActivity.this, 12), 0, 0);
+                link.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        try {
+                            android.content.ClipboardManager cm =
+                                    (android.content.ClipboardManager) getSystemService(
+                                            android.content.Context.CLIPBOARD_SERVICE);
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText(
+                                    "douim 插件地址", PLUGIN_URL));
+                            Toast.makeText(MainActivity.this, "已复制插件下载地址",
+                                    Toast.LENGTH_SHORT).show();
+                        } catch (Throwable e) {
+                            Toast.makeText(MainActivity.this, "剪贴板不可用",
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                });
+                box.addView(link, Ui.lp());
 
                 Glass.sheet(MainActivity.this, null)
                         .view(box)
@@ -676,6 +756,10 @@ public class MainActivity extends android.app.Activity {
     protected void onDestroy() {
         Stats.flush(true);
         KeepAliveService.setSink(null);
+        if (cacheTicker != null) {
+            cacheTicker.removeCallbacksAndMessages(null);
+            cacheTicker = null;
+        }
         if (dshTicker != null) {
             dshTicker.removeCallbacksAndMessages(null);
             dshTicker = null;
@@ -790,7 +874,13 @@ public class MainActivity extends android.app.Activity {
                     public void run() {
                         int hit = 0;
                         java.util.Map<String, String> idMap = nick.ids;
-                        for (ImClient.Conv cv : AppState.convs) {
+                        // 快照遍历：后台缓存 ticker 和聊天页刷新线程会改 convs，
+                        // 直接遍历原 ArrayList 会 ConcurrentModificationException（m07806-2/4）
+                        final java.util.List<ImClient.Conv> snapNames;
+                        synchronized (AppState.convs) {
+                            snapNames = new java.util.ArrayList<ImClient.Conv>(AppState.convs);
+                        }
+                        for (ImClient.Conv cv : snapNames) {
                             if (cv.type == 2) continue;
                             String n = bySec.get(cv.secUid);
                             if (n != null && !n.isEmpty()) { cv.name = n; hit++; }

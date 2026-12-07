@@ -27,8 +27,7 @@ import android.view.View;
  *   · 不再描边 —— 层次靠亮一档，靠描边是「框」不是「层」
  *   · 不再画高光/棱边 —— 那是塑料和玻璃的语言，不是系统控件的语言
  *
- * 保留的唯一装饰：表面顶部一条极淡的亮线（{@link #hairTop}）。
- * 深色主题里这是唯一能把「浮起来」讲清楚的东西，比投影可靠。
+ * 层次只靠填色差；气泡/chip 这类小面额外有一圈细描边把边界说清楚。
  */
 public final class Glass {
 
@@ -166,24 +165,14 @@ public final class Glass {
         }
     }
 
-    /**
-     * 顶部亮线。深色主题里唯一可靠的「浮起」信号。
+    /*
+     * 顶部亮线已去掉（m07806-5）。
      *
-     * 只给大面积表面：卡片、导航条、面板、气泡。
-     * chip / field / inset 这些小面积不加 —— 小面积上多一条线就是噪点。
+     * 以前这里给卡片/导航/面板/气泡画一条只覆盖上方 55% 的白线，
+     * 想模拟「光从上面来」。实际效果就是用户说的「一半白边框」——
+     * 框的上半圈发白、下半圈没有，看着像描边描了一半，很脏。
+     * 现在浮起感全靠填色差 + 气泡那圈完整的细描边（strokeOf），不再画半圈顶线。
      */
-    static int hairTop(int kind) {
-        switch (kind) {
-            case CARD:
-            case HERO: return 0x12FFFFFF;
-            case NAV: return 0x16FFFFFF;
-            case PANEL: return 0x14FFFFFF;
-            case BUBBLE_OTHER: return 0x10FFFFFF;
-            case BUBBLE_ME: return 0x1CFFFFFF;
-            case TIP: return 0x0EFFFFFF;
-            default: return 0;
-        }
-    }
 
     // ---------------------------------------------------------------- 画布
 
@@ -201,14 +190,11 @@ public final class Glass {
         private final float density;
 
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint hair = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path edgePath = new Path();
         private final RectF ef = new RectF();
         private final Path path = new Path();
-        private final Path hairPath = new Path();
         private final RectF rf = new RectF();
-        private final RectF hf = new RectF();
         private final Squircle.Scratch sc = new Squircle.Scratch();
         private final Squircle.Scratch shc = new Squircle.Scratch();
 
@@ -216,7 +202,6 @@ public final class Glass {
             this.kind = kind;
             this.density = c == null ? 3f : c.getResources().getDisplayMetrics().density;
             fill.setStyle(Paint.Style.FILL);
-            hair.setStyle(Paint.Style.STROKE);
             edge.setStyle(Paint.Style.STROKE);
         }
 
@@ -259,24 +244,6 @@ public final class Glass {
                 canvas.drawPath(edgePath, edge);
             }
 
-            int top = hairTop(kind);
-            if (top != 0) {
-                /*
-                 * 顶线只画上半圈。
-                 *
-                 * 一整圈亮线就是「描边」，会把卡片变成框；只留上半圈，
-                 * 光是从上面来的、卡片是浮起来的 —— iOS 是这么干的。
-                 */
-                hf.set(b.left + dp(0.5f), b.top + dp(0.5f),
-                        b.right - dp(0.5f), b.bottom);
-                Squircle.round(hairPath, hf, r, n, shc);
-                hair.setColor(top);
-                hair.setStrokeWidth(dp(1f));
-                canvas.save();
-                canvas.clipRect(b.left, b.top, b.right, b.top + b.height() * 0.55f);
-                canvas.drawPath(hairPath, hair);
-                canvas.restore();
-            }
         }
 
         @Override

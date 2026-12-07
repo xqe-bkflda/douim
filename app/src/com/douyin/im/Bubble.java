@@ -43,7 +43,10 @@ public final class Bubble {
      * 所以蓝字开着就不注入气泡（用户的原话就是「把气泡 id 变成 0」）。
      */
     public static String current() {
-        if (AppState.blueReply()) return null;
+        // m02622：蓝字卡和气泡同时挂，客户端只画一个。所以只要任一蓝字开着
+        // 就不注入气泡 —— 「我发的」看 blueSelf，「AI 发的」看 blueReply。
+        // 这里只影响气泡装饰，不碰字色本身，不算两个开关串味。
+        if (AppState.blueSelf() || AppState.blueReply()) return null;
         /*
          * 用户手填的气泡 id 优先（m07035-7）。
          *
@@ -76,7 +79,7 @@ public final class Bubble {
 
     /** 当前在用的气泡 id（给设置页显示用，没佩戴返回空串） */
     public static String currentId() {
-        if (AppState.blueReply()) return "";
+        if (AppState.blueSelf() || AppState.blueReply()) return "";
         String custom = AppState.customBubble();
         if (custom != null && !custom.isEmpty()) {
             return ("0".equals(custom) || "-1".equals(custom)) ? "" : custom;
@@ -117,7 +120,8 @@ public final class Bubble {
 
     /** 设置页显示用：「麦田黄」那种名字 web 侧拿不到，只能显示 id 尾号 */
     public static String describe() {
-        if (AppState.blueReply()) return "蓝字模式开着，气泡先不用";
+        if (AppState.blueSelf()) return "我的蓝字开着，气泡先不用";
+        if (AppState.blueReply()) return "AI 蓝字回复开着，气泡先不用";
         String custom = AppState.customBubble();
         if (custom != null && !custom.isEmpty()) {
             if ("0".equals(custom) || "-1".equals(custom)) return "自定义 id 是 " + custom + "，不发气泡";

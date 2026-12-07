@@ -118,6 +118,17 @@ public final class NickWeb {
 
     private void doFetch(List<String> secUids, String cookie, boolean wantSelf, Callback c) {
         this.wantSelf = wantSelf;
+        /*
+         * 换号后这是同一个 WebView 实例（MainActivity.nick 不会重建）。
+         * profile/self 这次要是没拿到，下面的 selfNick/selfAvatar 还是旧号的，
+         * refreshNamesByWeb 会拿它覆盖刚清空的 AppState —— 界面又变回旧号资料。
+         * 每次要自己的资料前先把旧值清掉，拿不到就是空，不会串号（m07806-1）。
+         */
+        if (wantSelf) {
+            selfNick = ""; selfId = ""; selfSecUid = ""; selfUid = "";
+            selfReg = ""; selfAvatar = ""; selfBubbleId = "";
+            selfBubbleSrc = ""; selfBubbleExp = ""; selfRaw = "";
+        }
         if ((secUids == null || secUids.isEmpty()) && !wantSelf) return;
         this.cb = c;
         this.queue = new ArrayList<String>();

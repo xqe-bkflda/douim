@@ -152,12 +152,36 @@ public final class Inbox {
                                         long msgId, int msgType) {
         String u = imgUrl == null ? "" : imgUrl.trim();
         if ((text == null || text.trim().isEmpty()) && u.isEmpty()) return;
-        // 同一会话同一个人同一句话短时间内重复进来，丢掉
-        for (int i = ITEMS.size() - 1; i >= 0 && i >= ITEMS.size() - 8; i--) {
+        /*
+         * 去重。两层，缺一不可。
+         *
+         * ① 按 serverMsgId 去重（最可靠）。
+         *    同一条抖音消息如果从「全局流」「会话扫描」「焦点探针」三条路
+         *    各进来一次，serverMsgId 是同一个，这里就只放行第一条。
+         *    原来没有这一层，只靠下面的文本比对，而文本比对只看最近 8 条、
+         *    只认 5 秒窗口 —— 三条路进来的时间戳往往差十几秒（探针是退避
+         *    轮询），窗口一过就全放行，于是同一条消息进了收件箱三次，
+         *    插件也就回了三次、dsh 那边开了三个对话。
+         *
+         * ② 文本比对（兜底）。
+         *    serverMsgId 为 0 的消息（服务端偶发下发不带 id 的空壳）
+         *    ①拦不住，还得靠内容。窗口从「最近 8 条」放宽到全部缓存条目
+         *    （最多 200 条，扫一遍的开销可以忽略），时间窗口 5 秒 → 60 秒，
+         *    因为探针间隔本来就可能到几十秒。
+         */
+        if (msgId != 0) {
+            for (int i = ITEMS.size() - 1; i >= 0; i--) {
+                Entry e = ITEMS.get(i);
+                if (e.msgId == msgId && e.convId.equals(convId)) {
+                    return;
+                }
+            }
+        }
+        for (int i = ITEMS.size() - 1; i >= 0; i--) {
             Entry e = ITEMS.get(i);
             if (e.sender == sender && e.convId.equals(convId) && e.text.equals(text)
                     && e.imgUrl.equals(u)
-                    && Math.abs(e.time - time) < 5000) {
+                    && Math.abs(e.time - time) < 60000) {
                 return;
             }
         }
@@ -182,13 +206,61 @@ public final class Inbox {
         synchronized (GATE) { GATE.notifyAll(); }
     }
 
-    /** since 之后的条目（只给没被取过的） */
+    /** since 之后的条目（只给没被取过的），**不改标记** —— 只给 /status 之类做预览用 */
     public static synchronized List<Entry> since(long since) {
         List<Entry> out = new ArrayList<Entry>();
         for (Entry e : ITEMS) {
             if (e.seq > since && !e.taken) out.add(e);
         }
         return out;
+    }
+
+    /**
+     * 取走 since 之后的条目，并且在**同一把锁里**标记成已取。
+     *
+     * 这是修「同一条消息被回三次 / DSH 开三个对话」的关键。
+     *
+     * 原来的协议是两步：插件先 GET /inbox 拿内容，处理完再 GET /take?seq=N
+     * 标记已取。看着没问题，实际有两个洞：
+     *
+     *   ① 插件并发轮询（dsh 那边同时开两条长轮询是很常见的）—— 两个请求
+     *      在 /take 之前都进了 since()，拿到同一批条目，于是同一条消息被
+     *      处理两次、回两次；
+     *   ② 插件崩了/被杀之后重启 —— 上次已经 /inbox 过但没来得及 /take，
+     *      重启后光标回退到旧值，那批条目再被取一次。
+     *
+     * 三个并发轮询 + 一次重启，就正好凑出用户看到的「一次消息、三个对话、
+     * 回三遍」。标记和读取必须在同一个原子操作里完成，中间不能留窗口。
+     */
+    public static synchronized List<Entry> take(long since) {
+        List<Entry> out = new ArrayList<Entry>();
+        for (Entry e : ITEMS) {
+            if (e.seq > since && !e.taken) {
+                e.taken = true;
+                out.add(e);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 把一批条目退回成「未取」。
+     *
+     * 只有一种情况该调：插件拿到了条目但**一条都没处理成功**（比如它自己
+     * 抛异常了）。这时不退回的话消息就永远丢了 —— 比重复回一次更糟。
+     */
+    /** 按序号把 seq >= from 的条目退回成未取（给 /release 用） */
+    public static synchronized void releaseFrom(long from) {
+        for (Entry e : ITEMS) {
+            if (e.seq >= from) e.taken = false;
+        }
+    }
+
+    public static synchronized void release(List<Entry> list) {
+        if (list == null) return;
+        for (Entry e : list) {
+            if (e != null) e.taken = false;
+        }
     }
 
     public static synchronized void markTaken(long upTo) {

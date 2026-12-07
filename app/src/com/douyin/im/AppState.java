@@ -280,6 +280,28 @@ public final class AppState {
     }
 
     /**
+     * 我自己发的字是不是蓝字（聊天页那枚「蓝字」按钮）。
+     *
+     * 以前它跟 blueReply 共用同一个 SP 键，两个开关一开全开、一关全关 ——
+     * 用户 m02622 要的是分开：设置页的「蓝字回复」只管 AI 发的字，
+     * 聊天页的「蓝字」只管我自己发的字。所以这里单独占一个键。
+     *
+     * 气泡抑制看的是「任一蓝字开着」：蓝字卡和气泡同时挂客户端只画一个，
+     * 所以 blueSelf 或 blueReply 开着都不注入气泡（Bubble.current() 两个都读）。
+     * 这只是气泡装饰的避让，不影响字色本身。
+     *
+     * 默认关——老用户 SP 里只有 blueReply，升级后设置页照旧管 AI，
+     * 我发的字从蓝变白，正是拆分想要的效果。
+     */
+    public static boolean blueSelf() {
+        return sp != null && sp.getBoolean("blueSelf", false);
+    }
+
+    public static void setBlueSelf(boolean v) {
+        if (sp != null) sp.edit().putBoolean("blueSelf", v).apply();
+    }
+
+    /**
      * 读通知代聊（用户 m06177-1），默认关。
      *
      * 开了之后 DouimNotif 会听抖音的通知：群里被 @ 或者正文被 114 字截断
@@ -457,17 +479,63 @@ public final class AppState {
          * 缓存都得扔掉：共用的 ImClient、会话列表、网页查到的昵称表、
          * 上次的游标。不然界面会拿旧号的会话/昵称往上画。
          */
-        boolean changed = (oldToken == null ? "" : oldToken).equals(token == null ? "" : token) == false
-                || (oldUid == null ? "" : oldUid).equals(uid == null ? "" : uid) == false;
+        /*
+         * 「换号」只在**已经有登录态**且 token/uid 真的变了才算。
+         * 冷启动时静态字段是空、SP 里是上次的登录态，oldToken=""→newToken=真值，
+         * 这不算换号（否则每次开 App 都会把刚从 SP 读出来的资料清掉）。
+         * 只有 oldToken 非空且和新的不同，才是用户真的切了账号（m07806-1）。
+         */
+        boolean hadLogin = oldToken != null && !oldToken.isEmpty();
+        boolean changed = hadLogin
+                && (!(oldToken == null ? "" : oldToken).equals(token == null ? "" : token)
+                    || !(oldUid == null ? "" : oldUid).equals(uid == null ? "" : uid));
         if (changed) {
             client = null;
-            convs.clear();
+            synchronized (convs) { convs.clear(); }
             convLoaded = false;
             convLoading = false;
             NAME_CACHE.clear();
             MEMBER_NAMES.clear();
             MEMBER_SEC.clear();
             ImClient.selfNameCache = "";
+            /*
+             * 换号了，selfXxx 那一串还是上一个号的资料（m07806-1）。
+             * 以前只读 SP 的固定 key，reload 里虽然清了 client/convs，
+             * 却把旧号存的 selfName/selfAvatar/实名…照单全收进内存，
+             * 于是新号界面上显示的是旧号的名字、头像、注册时间。
+             * 这里把内存和 SP 里的账号资料一起清掉，等 refreshNamesByWeb /
+             * syncProfileExtra 拉到新号的真值再写回去。
+             * 注意：promptAll（AI 人设）是全局的，不跟着账号走，绝不能清。
+             */
+            clearProfileForSwitch();
+        }
+    }
+
+    /** 换号时清掉跟随登录态的账号资料（不动全局的人设 / 密钥 / 设置） */
+    private static void clearProfileForSwitch() {
+        myNick = "";
+        selfSecUid = "";
+        selfDouyinId = "";
+        myAvatar = "";
+        bubbleId = "";
+        bubbleSource = "";
+        bubbleExp = 0L;
+        myRegisterTime = 0L;
+        myRegisterText = "";
+        myRealName = "";
+        myIdCard = "";
+        myMobile = "";
+        myRegionCode = "";
+        myRegion = "";
+        myRegionDetail = "";
+        ImClient.selfNameCache = "";
+        if (sp != null) {
+            String[] keys = {"selfName", "selfSecUid", "selfDouyinId", "selfAvatar",
+                    "bubbleId", "bubbleSource", "bubbleExp", "selfReg", "regText",
+                    "realName", "idCard", "mobile", "regionCode", "region", "regionDetail"};
+            SharedPreferences.Editor e = sp.edit();
+            for (String k : keys) e.remove(k);
+            e.apply();
         }
     }
 
@@ -749,7 +817,13 @@ public final class AppState {
         if (sp == null) return;
         String t = v == null ? "" : v;
         if (t.trim().isEmpty()) return;
-        sp.edit().putString("promptAll", t).apply();
+        /*
+         * m07806-4：人设必须用 commit() 同步落盘。
+         * 以前用 apply()（异步），刚保存完人设就赶上会话列表崩溃，
+         * 排队中的写还没落盘进程就没了 —— 用户重开就看到「人设没了」。
+         * 人设写入不频繁，同步写一下完全值得。
+         */
+        sp.edit().putString("promptAll", t).commit();
     }
 
     public static String promptHead() {
@@ -830,11 +904,18 @@ public final class AppState {
         if (isHidden(id)) return hiddenRaw().split("[,，\\s]+").length;
         String cur = hiddenRaw();
         setHiddenRaw(cur.trim().isEmpty() ? id : cur.trim() + "," + id);
-        ImClient.Conv drop = null;
-        for (ImClient.Conv cv : convs) {
-            if (cv != null && id.equals(cv.conversationId)) { drop = cv; break; }
+        /*
+         * convs 是共享的 ArrayList：聊天页主线程在 refilter() 里遍历它，
+         * 后台刷新线程在 clear/addAll。隐藏会话时 remove 必须和它们上同一把锁，
+         * 否则 ConcurrentModificationException —— 就是「隐藏一个会话再切页就崩」（m07806-4）。
+         */
+        synchronized (convs) {
+            ImClient.Conv drop = null;
+            for (ImClient.Conv cv : convs) {
+                if (cv != null && id.equals(cv.conversationId)) { drop = cv; break; }
+            }
+            if (drop != null) convs.remove(drop);
         }
-        if (drop != null) convs.remove(drop);
         return hiddenRaw().split("[,，\\s]+").length;
     }
 

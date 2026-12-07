@@ -362,9 +362,26 @@ public final class LocalApi {
                 // inbox() 收 int（seq 是自增小整数，不会溢出）
                 json = inbox((int) sinceSeq);
             } else if ("/take".equals(path)) {
+                /*
+                 * 老协议：插件取过消息后回来确认。
+                 *
+                 * 现在 /inbox 取的时候就已经标记了，这一步是幂等的空操作 ——
+                 * 留着是因为旧版插件还会调它，删掉会让旧插件拿到 404。
+                 */
                 long up = 0;
                 try { up = Long.parseLong(String.valueOf(qs.get("seq")).trim()); } catch (Exception ignored) { }
                 Inbox.markTaken(up);
+                json = "{\"ok\":true,\"last\":" + Inbox.lastSeq() + "}";
+            } else if ("/release".equals(path)) {
+                /*
+                 * 插件整批处理失败时把消息退回来，别让它们就这么丢了。
+                 *
+                 * 配合 /inbox 的原子取出用：取了就标记，正常处理完不用管；
+                 * 只有「一条都没处理成」这种情况才需要退回。
+                 */
+                long from = 0;
+                try { from = Long.parseLong(String.valueOf(qs.get("seq")).trim()); } catch (Exception ignored) { }
+                Inbox.releaseFrom(from);
                 json = "{\"ok\":true,\"last\":" + Inbox.lastSeq() + "}";
             } else if ("/black_add".equals(path)) {
                 String cid = qs.get("conv");
@@ -1009,8 +1026,16 @@ public final class LocalApi {
         }
     }
 
+    /**
+     * 把 since 之后的消息交给插件，**并且在同一个原子操作里标记成已取**。
+     *
+     * 以前用的是 Inbox.since() —— 只读不标记，"已取"要等插件处理完再单独
+     * 调一次 /take?seq=N。两步之间有空隙，插件那边只要并发轮询，或者中途
+     * 被杀掉重启，同一批消息就会被取第二遍、第三遍。
+     * 用户看到的「一次消息 DSH 开三个对话、聊天里重复回三次」就是这么来的。
+     */
     private static String inbox(int since) {
-        List<Inbox.Entry> list = Inbox.since(since);
+        List<Inbox.Entry> list = Inbox.take(since);
         StringBuilder sb = new StringBuilder("{\"ok\":true,\"last\":").append(Inbox.lastSeq());
         sb.append(",\"items\":[");
         for (int i = 0; i < list.size(); i++) {
@@ -1211,6 +1236,8 @@ public final class LocalApi {
             }
             LogStore.add("LocalApi: 发" + ("file".equals(kind) ? "文件" : ("video".equals(kind) ? "视频" : "图片"))
                     + " → " + (r.ok ? "成功" : ("失败 " + r.status)));
+            // 同 /send：AI 主动发出来的媒体也算「发出」一条
+            if (r.ok) Stats.onSent();
             return "{\"ok\":" + r.ok + ",\"uri\":\"" + esc(up.uri) + "\","
                     + "\"type\":" + msgType + ","
                     + "\"status\":" + r.status + "}";
@@ -1386,6 +1413,18 @@ public final class LocalApi {
                     + "]:" + clip(content, 600));
             LogStore.add((r.ok ? "→ " : "发送失败 → ") + who + "，"
                     + AutoReply.text(content));
+            /*
+             * AI 代聊的回复要计入「今日发出 / 累计发出」。
+             *
+             * 这里曾经漏掉过，表现是：仪表盘的发出数只跟 /取信息 /id 这类
+             * 指令的回复条数对得上，而真正跟人聊的天一条都不算 ——
+             * 因为指令回复走的是 AutoReply.sendText（那里有 statOnSent），
+             * 而 AI 代聊一律经由本文件的 /send 路由，这条路上一个计数都没有。
+             *
+             * 只统计成功的那条：r 在下面那些重试分支里已经被换成最后一次
+             * 尝试的结果，所以 r.ok 为真就是真的发出去了。
+             */
+            if (r.ok) Stats.onSent();
             return "{\"ok\":" + r.ok + ",\"msgId\":\"" + esc(String.valueOf(r.serverMsgId))
                     + "\",\"code\":" + r.checkCode
                     + ",\"check\":\"" + esc(r.checkMessage) + "\"}";
