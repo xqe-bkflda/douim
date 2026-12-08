@@ -217,7 +217,13 @@ public class MainActivity extends android.app.Activity {
      */
     private android.os.Handler cacheTicker;
     private volatile boolean caching = false;
-    private static final long CACHE_MS = 12000L;
+    /*
+     * m07806-2 那版是 12 秒一轮、每轮无条件全量刷新。
+     * NickWeb.doFetch() 每次都会 web.loadUrl("https://www.douyin.com/chat")
+     * 重载整个抖音网页（几 MB/次），12 秒一次 → 一天 4G 流量。
+     * 现在只在「真的缺昵称/头像」时才拉，什么都不缺就零请求；间隔也拉到 60 秒。
+     */
+    private static final long CACHE_MS = 60000L;
 
     private void startCacheTicker() {
         if (cacheTicker != null) return;
@@ -227,7 +233,7 @@ public class MainActivity extends android.app.Activity {
                 cacheConvsOnce();
                 if (cacheTicker != null) cacheTicker.postDelayed(this, CACHE_MS);
             }
-        }, 4000L);
+        }, 6000L);
     }
 
     private void cacheConvsOnce() {
@@ -237,9 +243,24 @@ public class MainActivity extends android.app.Activity {
             if (AppState.convs.isEmpty()) return;
             snap = new java.util.ArrayList<ImClient.Conv>(AppState.convs);
         }
+        // 只有确实缺头像的会话才 hydrate；群聊看 core_info 有没有跑过
+        boolean needAvatar = false;
+        for (ImClient.Conv cv : snap) {
+            if (cv == null) continue;
+            boolean av = cv.avatar == null || cv.avatar.isEmpty();
+            if (cv.type == 2) {
+                if (cv.createTime <= 0 || cv.ownerUid <= 0) av = true;
+            }
+            if (av) { needAvatar = true; break; }
+        }
         caching = true;
-        // 昵称走 WebView，必须在主线程（NickWeb.fetch 内部已 post 到主线程）
-        try { refreshNamesByWeb(); } catch (Throwable ignored) { }
+        // 昵称只拉缺失的：refreshNamesByWeb(true) 内部什么都不缺就直接 return，不 loadUrl
+        try { refreshNamesByWeb(true); } catch (Throwable ignored) { }
+        if (!needAvatar) {
+            // 头像都齐了，连后台线程都不起 —— 稳定状态零网络请求
+            caching = false;
+            return;
+        }
         new Thread(new Runnable() {
             public void run() {
                 try {
@@ -850,7 +871,16 @@ public class MainActivity extends android.app.Activity {
     }
 
     private void refreshNamesByWeb() {
-        syncBubble();
+        refreshNamesByWeb(false);
+    }
+
+    /**
+     * @param onlyMissing true = 常驻缓存 ticker 用：只拉「昵称还缺」的会话，
+     *        一个都不缺就直接 return（NickWeb.doFetch 不会 loadUrl），也不拉自己的资料、
+     *        不同步气泡 —— 稳定态零网络请求。false = 手动/进聊天页全量刷新。
+     */
+    private void refreshNamesByWeb(boolean onlyMissing) {
+        if (!onlyMissing) syncBubble();
         if (AppState.convs.isEmpty()) return;
         if (nick == null) {
             nick = new NickWeb(this);
@@ -858,17 +888,25 @@ public class MainActivity extends android.app.Activity {
         }
         final NickWeb nick = this.nick;
         java.util.List<String> secs = new java.util.ArrayList<String>();
-        for (ImClient.Conv cv : AppState.convs) {
+        final java.util.List<ImClient.Conv> snapSecs;
+        synchronized (AppState.convs) {
+            snapSecs = new java.util.ArrayList<ImClient.Conv>(AppState.convs);
+        }
+        for (ImClient.Conv cv : snapSecs) {
             if (cv.type == 2) continue;
+            // 已有真名的跳过；只有空 / "uid xxx" 占位才需要重新拉
+            if (onlyMissing && cv.name != null && !cv.name.isEmpty()
+                    && !cv.name.startsWith("uid ")) continue;
             if (cv.secUid != null && !cv.secUid.isEmpty()) secs.add(cv.secUid);
         }
-        if (AppState.selfSecUid != null && !AppState.selfSecUid.isEmpty()
+        if (!onlyMissing && AppState.selfSecUid != null && !AppState.selfSecUid.isEmpty()
                 && !secs.contains(AppState.selfSecUid)) {
             secs.add(AppState.selfSecUid);
         }
         if (secs.isEmpty()) return;
         final String mySec = AppState.selfSecUid == null ? "" : AppState.selfSecUid;
-        nick.fetch(secs, AppState.cookie, true, new NickWeb.Callback() {
+        // onlyMissing 时不拉自己（wantSelf=false），避免清空并重拉 self 资料
+        nick.fetch(secs, AppState.cookie, !onlyMissing, new NickWeb.Callback() {
             public void onNames(final java.util.Map<String, String> bySec, final String raw) {
                 runOnUiThread(new Runnable() {
                     public void run() {

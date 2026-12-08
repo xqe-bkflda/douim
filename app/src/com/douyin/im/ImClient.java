@@ -2195,12 +2195,24 @@ public final class ImClient {
      *
      * 只对 avatar 为空的会话发请求，拿到就写回。8 并发，2 秒内能补完一屏。
      */
+    /** 头像/core_info 探测冷却：拿不到的会话别每 60 秒重试一遍（流量）。 */
+    private static final java.util.concurrent.ConcurrentHashMap<String, Long> AVATAR_TRIED =
+            new java.util.concurrent.ConcurrentHashMap<String, Long>();
+
     public void hydrateConvAvatars(java.util.List<Conv> list) {
         if (list == null || list.isEmpty()) return;
+        long nowMs = System.currentTimeMillis();
         java.util.List<Conv> todo = new java.util.ArrayList<>();
         for (Conv cv : list) {
             if (cv == null) continue;
             if (cv.conversationId == null || cv.conversationId.isEmpty()) continue;
+            /*
+             * 30 分钟内已经探过、还是缺的，跳过 —— 服务端就是不给，
+             * 每轮重试只是烧流量（m11132：常驻 ticker 让流量从 200M 飙到 4G）。
+             * 新会话没探过（map 里没有）照常跑一次。
+             */
+            Long tried = AVATAR_TRIED.get(cv.conversationId);
+            if (tried != null && nowMs - tried < 1800000L) continue;
             if (cv.type == 2) {
                 /*
                  * 群聊：只要 core_info 还没跑过就必须跑一次。
@@ -2221,6 +2233,8 @@ public final class ImClient {
             todo.add(cv);
         }
         if (todo.isEmpty()) return;
+        // 记录本轮真正发起探测的会话，30 分钟内不再重复（流量）
+        for (Conv cv : todo) AVATAR_TRIED.put(cv.conversationId, nowMs);
         final int total = todo.size();
         int threads = Math.min(6, total);
         final java.util.concurrent.atomic.AtomicInteger left =
