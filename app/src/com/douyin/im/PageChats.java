@@ -86,6 +86,18 @@ public class PageChats extends LinearLayout {
     public static final Map<String, List<ImClient.Msg>> MSG_CACHE = new HashMap<String, List<ImClient.Msg>>();
 
     /**
+     * 群消息头像：uid → 头像直链（Task #11720-3）。
+     *
+     * 群里每条消息的发送者都不一样，头像绝不能拿 current.avatar（那是群头像）。
+     * 这里只缓存 http(s) 的真实直链；查不到就由头像 View 保留首字渐变圆，
+     * 不再退回群图标。探测按 uid 做，30 分钟一次（跟会话头像一个节奏）。
+     */
+    private static final Map<Long, String> SENDER_AVATARS =
+            new java.util.concurrent.ConcurrentHashMap<Long, String>();
+    private static final Map<Long, Long> SENDER_AVATAR_TRIED =
+            new java.util.concurrent.ConcurrentHashMap<Long, Long>();
+
+    /**
      * 消息缓存估算占了多少字节（用户 m02102 第 4 条要求缓存大小算上消息）。
      *
      * 只数 content 和 senderName 这两根最长的字符串 —— 其余字段是小整数，
@@ -2443,7 +2455,14 @@ public class PageChats extends LinearLayout {
             head0 = Ui.avatarImage(host, AppState.myAvatar,
                     nick0(), 36, Palette.BRAND, 0xFF5A1226);
         } else {
-            head0 = Ui.avatarImage(host, peerAvatar(), peerInitial(), 36,
+            /*
+             * 发送者头像：群里按 uid 取，私聊用会话头像，都没有就退回首字圆。
+             * 首字也按发送者来，群里不再统一显示群名首字。
+             */
+            String senderName = AppState.nameOf(String.valueOf(m.sender));
+            String initial = (senderName == null || senderName.isEmpty())
+                    ? "uid " + m.sender : senderName;
+            head0 = Ui.avatarImage(host, senderAvatar(m), initial, 36,
                     Palette.PRIMARY, 0xFF0C2A4A);
         }
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
@@ -2518,6 +2537,61 @@ public class PageChats extends LinearLayout {
     /** 当前会话对方的头像 url。 */
     private String peerAvatar() {
         return current == null ? null : current.avatar;
+    }
+
+    /**
+     * 消息行头像：自己用自己头像；私聊用会话头像；群聊按发送者 uid 单独取。
+     * 群里绝不能返回 current.avatar —— 那是群图标，会让所有人都顶着同一个头像。
+     * 查不到真实直链时返回空，Ui.avatarImage 会画首字渐变圆。
+     */
+    private String senderAvatar(ImClient.Msg m) {
+        if (m == null || isMine(m)) return null;
+        long uid = m.sender;
+        if (uid <= 0) return null;
+        boolean group = current != null && current.type == 2;
+        if (!group) {
+            String a = peerAvatar();
+            return isHttp(a) ? a : null;
+        }
+        String cached = SENDER_AVATARS.get(uid);
+        if (isHttp(cached)) return cached;
+        // 私聊会话表里可能正好有这个 uid 的头像（群成员之前单聊过）
+        for (ImClient.Conv cv : AppState.convs) {
+            if (cv != null && cv.type != 2 && cv.toUserId == uid && isHttp(cv.avatar)) {
+                SENDER_AVATARS.put(uid, cv.avatar);
+                return cv.avatar;
+            }
+        }
+        // 后台探测一次（不阻塞列表渲染），下次 notifyDataSetChanged 就能用上
+        Long tried = SENDER_AVATAR_TRIED.get(uid);
+        long now = System.currentTimeMillis();
+        if (tried == null || now - tried > 1800000L) {
+            SENDER_AVATAR_TRIED.put(uid, now);
+            final long wanted = uid;
+            new Thread(new Runnable() {
+                public void run() {
+                    String u = "";
+                    try {
+                        String sec = AppState.secUidOf(wanted);
+                        com.douyin.im.ProfileApi.PeerInfo pi =
+                                com.douyin.im.ProfileApi.peerInfo(wanted, sec, AppState.cookie);
+                        if (pi != null && pi.avatar != null) u = pi.avatar;
+                        if (u.isEmpty()) u = AppState.client != null ? AppState.client.fetchAvatarUrl(wanted) : "";
+                    } catch (Throwable ignored) { }
+                    if (isHttp(u)) {
+                        SENDER_AVATARS.put(wanted, u);
+                        host.runOnUiThread(new Runnable() {
+                            public void run() { adapter.notifyDataSetChanged(); }
+                        });
+                    }
+                }
+            }).start();
+        }
+        return null;
+    }
+
+    private static boolean isHttp(String url) {
+        return url != null && (url.startsWith("http://") || url.startsWith("https://"));
     }
 
     /** 当前会话对方的首字。 */

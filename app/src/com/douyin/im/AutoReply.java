@@ -1280,7 +1280,7 @@ public class AutoReply {
                     Inbox.push(cid1,
                             msg.conversationType == 0 ? convType(conv) : msg.conversationType,
                             msg.shortId != 0 ? msg.shortId : conv.shortId,
-                            msg.sender, PageChats.displayName(conv), cmd, msg.createTime,
+                            msg.sender, senderLabel(conv, msg.sender), cmd, msg.createTime,
                             false, true, false, "", msg.serverMsgId);
                     say("我在直接问 AI：" + clip(asked, 40));
                 } catch (Throwable ignored) { }
@@ -1292,7 +1292,7 @@ public class AutoReply {
                     Inbox.push(cid0,
                             msg.conversationType == 0 ? convType(conv) : msg.conversationType,
                             msg.shortId != 0 ? msg.shortId : conv.shortId,
-                            msg.sender, PageChats.displayName(conv), cmd, msg.createTime,
+                            msg.sender, senderLabel(conv, msg.sender), cmd, msg.createTime,
                             false, true, false, "", msg.serverMsgId);
                     com.douyin.im.LocalApi.selfCmdCount++;
                     say("我自己发了指令 " + cmd + "，已交给代聊处理");
@@ -1467,7 +1467,7 @@ public class AutoReply {
                             msg.conversationType == 0 ? convType(conv) : msg.conversationType,
                             msg.shortId != 0 ? msg.shortId : conv.shortId,
                             // 用干净名字，别把 "(56)" 这种未读数当成群人数喂给模型
-                            msg.sender, PageChats.displayName(conv), plainText.trim(), msg.createTime,
+                            msg.sender, senderLabel(conv, msg.sender), plainText.trim(), msg.createTime,
                             at, false, AppState.isAdmin(msg.sender), imgU, msg.serverMsgId,
                             msg.messageType);
                 }
@@ -1861,6 +1861,22 @@ public class AutoReply {
         } catch (java.lang.Exception e) {
             say("   ❌ 发送异常：" + e);
         }
+    }
+
+    /**
+     * 投递给插件的 senderName 必须是**发这句话的人**，不是会话名。
+     *
+     * 之前三处 Inbox.push 一律传 PageChats.displayName(conv)：私聊恰好等于对方，
+     * 但群里那是群名 —— 插件于是把「测试群说：你好」喂给模型，AI 分不清谁在说话。
+     * 私聊继续用会话名（它就是对方），群聊按 uid 查昵称，查不到退 uid。
+     */
+    private static String senderLabel(com.douyin.im.ImClient.Conv conv, long sender) {
+        if (conv != null && conv.type == 2) {
+            String nm = AppState.nameOf(String.valueOf(sender));
+            if (nm != null && !nm.isEmpty() && !nm.startsWith("uid ")) return nm;
+            return "uid " + sender;
+        }
+        return conv == null ? ("uid " + sender) : PageChats.displayName(conv);
     }
 
     private void noteOther(com.douyin.im.ImClient.Msg msg, java.lang.String str) {
