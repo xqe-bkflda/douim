@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>书生·端砚 登录</title>
+<style>
+  :root { color-scheme: light;
+    --bg:#F7F9FB; --surface:#FFFFFF; --surface2:#F0F4F8;
+    --line:rgba(20,32,48,.10); --text:#16202C; --muted:#5A6B7D;
+    --accent:#1F6FEB; --danger:#C0392B; --ok:#1E7B4F; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; min-height:100vh; background:var(--bg); color:var(--text);
+    font:16px/1.6 -apple-system,"PingFang SC","Noto Sans CJK SC",system-ui,sans-serif;
+    padding:18px 16px calc(24px + env(safe-area-inset-bottom)); }
+  .wrap { max-width:440px; margin:0 auto; }
+  h1 { margin:0 0 4px; font-size:21px; font-weight:600; letter-spacing:-.01em; }
+  .sub { margin:0 0 18px; color:var(--muted); font-size:13px; }
+  .card { background:var(--surface); border:1px solid var(--line); border-radius:16px;
+    padding:18px 16px; margin-bottom:14px; box-shadow:0 1px 2px rgba(20,32,48,.05); }
+  label { display:block; font-size:13px; color:var(--muted); margin-bottom:6px; }
+  input { width:100%; padding:13px 14px; font-size:17px; font-family:inherit;
+    border:1px solid rgba(20,32,48,.16); border-radius:12px; background:var(--surface2);
+    color:var(--text); outline:none; transition:border-color .15s,box-shadow .15s; }
+  input:focus { border-color:var(--accent); box-shadow:0 0 0 3px rgba(31,111,235,.14); }
+  button { width:100%; padding:14px; font-size:16px; font-weight:600; font-family:inherit;
+    border:0; border-radius:12px; background:var(--accent); color:#fff; cursor:pointer; }
+  button:disabled { opacity:.55; cursor:default; }
+  button.ghost { background:transparent; color:var(--muted); font-weight:500;
+    font-size:14px; padding:10px; }
+  .err { color:var(--danger); font-size:13px; margin:8px 0 0; min-height:0; }
+  .hide { display:none !important; }
+  #captcha-element { margin-top:10px; }
+  .done { text-align:center; padding:26px 8px; }
+  .done .mark { width:56px; height:56px; border-radius:50%; background:rgba(30,123,79,.12);
+    color:var(--ok); font-size:30px; line-height:56px; margin:0 auto 14px; }
+</style>
+<!--
+  阿里云验证码 SDK。
+  发码接口前面挡着它：captchaVerifyParam 只能由人在真实页面里点/滑产生，
+  算不出来。这也是为什么端砚不能用「纯 HTTP 发码」实现，必须有这一页。
+-->
+<script src="https://o.alicdn.com/captcha-frontend/aliyunCaptcha/AliyunCaptcha.js"></script>
+</head>
+<body>
+<div class="wrap">
+  <h1>书生·端砚</h1>
+  <p class="sub">用手机号登录，凭据只留在本机。</p>
+
+  <!-- ① 手机号 -->
+  <section class="card" id="s-phone">
+    <label for="phone">手机号</label>
+    <input id="phone" type="tel" inputmode="numeric" autocomplete="tel"
+           maxlength="11" placeholder="11 位手机号">
+    <div id="captcha-element"></div>
+    <p class="err hide" id="e-phone"></p>
+    <button id="b-phone" style="margin-top:12px">发送验证码</button>
+  </section>
+
+  <!-- ② 验证码 -->
+  <section class="card hide" id="s-code">
+    <label for="code">短信验证码</label>
+    <div class="sub" id="sent-to" style="margin-bottom:8px"></div>
+    <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code"
+           maxlength="6" placeholder="6 位数字">
+    <p class="err hide" id="e-code"></p>
+    <button id="b-code" style="margin-top:12px">登录</button>
+    <button class="ghost" id="b-resend">重新发一次</button>
+  </section>
+
+  <!-- ③ 完成 -->
+  <section class="card hide done" id="s-done">
+    <div class="mark">✓</div>
+    <div id="done-text">登录完成</div>
+  </section>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ---------------------------------------------------------------- 常量
+     SSO 与网关都写死在这里：这一页由 App 内置，
+     和 xdpool 那份（服务端注入 endpoint）不同，不需要额外配置。 */
+  var SSO = 'https://sso.openxlab.org.cn';
+  var GW = '/gw/uaa-be';
+  var SMS_PATH = '/api/v1/login/getSmsCode';
+  var PHONE_PATH = '/api/v1/login/byPhone';
+  var SCENE = '8eq3rdkp';
+  var PREFIX = 'lvtb1n';
+
+  var state = { phone: '', captcha: null, cookie: '' };
+
+  function $(id) { return document.getElementById(id); }
+  function show(id) {
+    ['s-phone', 's-code', 's-done'].forEach(function (k) {
+      $(k).classList.toggle('hide', k !== id);
+    });
+  }
+  function err(id, msg) {
+    var el = $(id);
+    el.textContent = msg || '';
+    el.classList.toggle('hide', !msg);
+  }
+  function busy(btn, on, text) {
+    btn.disabled = on;
+    if (text) {
+      btn.dataset.old = btn.dataset.old || btn.textContent;
+      btn.textContent = text;
+    } else if (btn.dataset.old) {
+      btn.textContent = btn.dataset.old;
+      delete btn.dataset.old;
+    }
+  }
+
+  /* cookie：跨域请求靠 credentials:'include' 让浏览器带 cookie，
+     这里额外把 Set-Cookie 之类拿不到的东西交给 App 去取
+     —— 页面只负责把「登录成功」这个信号回传。 */
+  function post(path, body, extraHeaders) {
+    var headers = { 'content-type': 'application/json' };
+    if (extraHeaders) {
+      for (var k in extraHeaders) {
+        if (Object.prototype.hasOwnProperty.call(extraHeaders, k)) headers[k] = extraHeaders[k];
+      }
+    }
+    return fetch(SSO + GW + path, {
+      method: 'POST',
+      headers: headers,
+      credentials: 'include',
+      body: JSON.stringify(body)
+    }).then(function (r) { return r.json(); });
+  }
+
+  /* ---------------------------------------------------------------- 验证码 SDK */
+  var captchaReady = false;
+
+  function initCaptcha() {
+    if (captchaReady || !window.initAliyunCaptcha) return;
+    captchaReady = true;
+    window.AliyunCaptchaConfig = { region: 'cn', prefix: PREFIX };
+    window.initAliyunCaptcha({
+      SceneId: SCENE,
+      mode: 'popup',
+      element: '#captcha-element',
+      button: '#b-phone',
+      success: function (e) {
+        /*
+         * SDK 回调给的是字符串（或可序列化对象）。
+         * 后端要的是原样字符串，序列化一次即可，不要拆开。
+         */
+        state.captcha = {
+          captchaVerifyParam: typeof e === 'string' ? e : JSON.stringify(e),
+          sceneId: SCENE,
+          prefix: PREFIX
+        };
+        doSend();
+      },
+      fail: function () {
+        busy($('b-phone'), false);
+        err('e-phone', '验证码没通过，再点一次。');
+      }
+    });
+  }
+
+  /* ---------------------------------------------------------------- ① 发码
+     按钮由 SDK 接管（button 选项），这里不能再挂 click，
+     否则两个监听各跑一次，验证码会弹两次。 */
+  function doSend() {
+    var phone = ($('phone').value || '').replace(/\D/g, '');
+    if (phone.length !== 11) {
+      busy($('b-phone'), false);
+      err('e-phone', '手机号应该是 11 位。');
+      return;
+    }
+    state.phone = phone;
+    err('e-phone', '');
+    busy($('b-phone'), true, '发送中…');
+
+    /*
+     * 验证码的三个参数走**请求头**，不是 body。
+     * 塞进 body 会被当成没带验证码，回 Human verification failed。
+     */
+    post(SMS_PATH, { phone: state.phone }, {
+      captchaVerifyParam: state.captcha.captchaVerifyParam,
+      sceneId: SCENE,
+      prefix: PREFIX
+    }).then(function (r) {
+      busy($('b-phone'), false);
+      if (r && (r.ok === true || r.msgCode === '0' || r.success === true)) {
+        $('sent-to').textContent = '验证码已发到 ' + state.phone;
+        show('s-code');
+        $('code').focus();
+        return;
+      }
+      var reason = (r && (r.msg || r.reason || r.message)) || '发码没成，再试一次。';
+      err('e-phone', reason);
+    }).catch(function () {
+      busy($('b-phone'), false);
+      err('e-phone', '网络不通，检查一下连接。');
+    });
+  }
+
+  /* ---------------------------------------------------------------- ② 登录 */
+  $('b-code').addEventListener('click', function () {
+    var code = ($('code').value || '').replace(/\D/g, '');
+    if (code.length !== 6) { err('e-code', '验证码是 6 位数字。'); return; }
+    err('e-code', '');
+    busy($('b-code'), true, '登录中…');
+
+    /*
+     * body 里**不能**带 marketing。
+     * 端砚前端传的是字符串，传布尔 false 会让它后端抛异常，
+     * 回一个 -1 / Please refresh —— 看起来像验证码错了，其实是它崩了。
+     */
+    post(PHONE_PATH, { phone: state.phone, code: code, autoLogin: true })
+      .then(function (r) {
+        busy($('b-code'), false);
+        if (r && (r.ok === true || r.msgCode === '0' || r.success === true
+                  || (r.data && r.data.token))) {
+          finish(r);
+          return;
+        }
+        var reason = (r && (r.msg || r.reason || r.message)) || '登录没成，检查验证码。';
+        if (reason.indexOf('放太久') >= 0 || reason.indexOf('刷新') >= 0) {
+          reason = '这一轮过期了。点「重新发一次」，会重新过验证码再发一条短信。';
+        }
+        err('e-code', reason);
+      }).catch(function () {
+        busy($('b-code'), false);
+        err('e-code', '网络不通，检查一下连接。');
+      });
+  });
+
+  $('code').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') $('b-code').click();
+  });
+
+  $('b-resend').addEventListener('click', function () {
+    err('e-code', '再点一次上面的「发送验证码」，会重新过验证码。');
+    show('s-phone');
+  });
+
+  /* ---------------------------------------------------------------- ③ 完成
+     把结果回传 App。
+     走 document.title：不挂 addJavascriptInterface —— 这个页面里跑着
+     第三方 SDK，往上挂一个能被页面调用的 Java 对象是主动送攻击面。 */
+  function finish(result) {
+    show('s-done');
+    var who = '';
+    try {
+      who = (result && (result.nickname || (result.data && result.data.nickname))) || '';
+    } catch (e) { who = ''; }
+    $('done-text').textContent = (who ? who + ' ' : '') + '登录完成，可以关掉这一页了。';
+
+    /*
+     * 交给 App 的那份「凭据」是整段响应 JSON。
+     * 端砚之后换 API Key 要的是 token，就在这段里 ——
+     * 页面拿不到 HttpOnly cookie，所以不假装能拿到。
+     */
+    var payload = '';
+    try { payload = JSON.stringify(result || {}); } catch (e) { payload = '{}'; }
+    setTimeout(function () {
+      document.title = 'SDOK:' + encodeURIComponent(payload);
+    }, 120);
+  }
+
+  /* ---------------------------------------------------------------- 启动 */
+  function boot() {
+    try { initCaptcha(); } catch (e) {
+      err('e-phone', '验证码组件没加载出来，检查网络后重进这一页。');
+    }
+  }
+  if (window.initAliyunCaptcha) {
+    boot();
+  } else {
+    window.addEventListener('load', boot);
+    setTimeout(boot, 1500);
+  }
+})();
+</script>
+</body>
+</html>

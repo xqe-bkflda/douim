@@ -171,9 +171,22 @@ public class MainActivity extends android.app.Activity {
 
         setContentView(shell);
         hookIme(shell);
-        gotoPage(PAGE_HOME);
+        /*
+         * 修复「后台久置回来先黑一下再回首页」：
+         * 进程被系统回收后 onCreate 会重新走一遍，原来这里无条件 gotoPage(PAGE_HOME)，
+         * 于是用户正在看的页被冲掉。现在从 savedInstanceState 还原上次那一页；
+         * 冷启动（b==null）才回首页。
+         */
+        int restore = PAGE_HOME;
+        if (b != null) {
+            restore = b.getInt("dshim_page", PAGE_HOME);
+            if (restore < PAGE_HOME || restore > PAGE_SET) restore = PAGE_HOME;
+        }
+        gotoPage(restore);
 
         LogStore.add("抖IM " + BuildConfig.VERSION + " 启动");
+        // 后台自动领积分（默认开，抄自 xdpool 的签到接口）
+        CreditService.start();
         /*
          * 只有「用 dsh」模式才开本地端口。
          *
@@ -182,10 +195,15 @@ public class MainActivity extends android.app.Activity {
          * probeDsh() 于是又打出「DSH(v0.9.1): 已连上抖IM，代聊就绪」。
          * 用户的原话是「不是叫你关掉端口吗」。
          */
-        if (AppState.useDsh()) {
-            LocalApi.start();
-        } else {
-            LogStore.add("外部 API 模式：本地端口不启动");
+        /*
+         * 只有「用 dsh」模式才开本地端口，外部 API 模式彻底不开：
+         * 外部 API 模式下代聊由 App 自己的 ApiBrain 负责，端口用不上，
+         * 开着只会在日志里显示「本地接口已开」、让插件误以为 DSH 还连着。
+         * 这里按模式开/关，保证重开应用也不会偷偷把端口起回来。
+         */
+        if (AppState.useDsh()) LocalApi.start(); else LocalApi.stop();
+        if (!AppState.useDsh()) {
+            LogStore.add("外部 API 模式：由 App 自己问模型（" + AppState.apiModel() + "）");
         }
         /*
          * 一打开就去问插件「你活着吗」。
@@ -265,10 +283,21 @@ public class MainActivity extends android.app.Activity {
             public void run() {
                 try {
                     if (AppState.client != null) {
-                        AppState.client.hydrateConvAvatars(snap);
-                        runOnUiThread(new Runnable() {
+                        /*
+                         * 补完再刷新（回调），不是补完立刻刷新。
+                         *
+                         * 原来这里 hydrate 一返回就 refilter —— 而 hydrate
+                         * 现在不阻塞，返回时头像大多还没到，于是刷了个寂寞，
+                         * 用户看到的还是首字圆。改成把刷新当回调传进去，
+                         * 由最后一条工作线程跑完时触发。
+                         */
+                        AppState.client.hydrateConvAvatars(snap, new Runnable() {
                             public void run() {
-                                try { chats.refilter(); } catch (Throwable ignored) { }
+                                runOnUiThread(new Runnable() {
+                                    public void run() {
+                                        try { chats.refilter(); } catch (Throwable ignored) { }
+                                    }
+                                });
                             }
                         });
                     }
@@ -287,16 +316,15 @@ public class MainActivity extends android.app.Activity {
     private void styleWindow() {
         try {
             /*
-             * 窗口底色必须是全透明。
+             * 窗口底色用页面底色，不再全透明。
              *
-             * 原来这里写的是 0xFF08090C（近黑），本意是「万一极光没画出来别白屏」，
-             * 但导航条那 48dp 是系统自己画的、盖在我们内容之上，极光铺不到那儿，
-             * 于是屏幕上就露出一条纯黑的带子 —— 用户说的「输入框下面小黑边」，
-             * 就是这条窗口底色（截图里量出来正好是 rgb(8,9,13) = 0x08090C）。
-             * 现在改成透明，系统栏区域透出来的就是窗口底下的 Palette.PAGE。
+             * 全透明时，进程被回收后冷启动重建的那一瞬间，窗口先于内容显示，
+             * 底下什么都没有 → 用户看到「黑一下」再出画面。给窗口一个和
+             * 页面一致的实色底色（Palette.PAGE），重建瞬间就是深蓝而不是黑，
+             * 观感上不再闪黑。系统栏仍保持透明，极光照常铺到边缘。
              */
             getWindow().setBackgroundDrawable(
-                    new android.graphics.drawable.ColorDrawable(0x00000000));
+                    new android.graphics.drawable.ColorDrawable(Palette.PAGE));
             if (Build.VERSION.SDK_INT >= 21) {
                 getWindow().setStatusBarColor(0x00000000);
                 getWindow().setNavigationBarColor(0x00000000);
@@ -685,6 +713,8 @@ public class MainActivity extends android.app.Activity {
                         + " —— 去 dsh 里看看 douim-link 插件有没有在跑");
             }
             home.refresh();
+            // dsh 掉线/恢复时，让备用 API 兜底即时接管或退出
+            ApiBrain.refresh();
         }
     }
 
@@ -759,11 +789,49 @@ public class MainActivity extends android.app.Activity {
             LogStore.add("🌐 回到前台，重新拉起本地接口");
             com.douyin.im.LocalApi.start();
         }
+        /*
+         * 外部 API 模式：回到前台时也把 App 自己的代聊补起来。
+         * 系统挂后台久了会把线程收走，和上面本地接口同一个道理。
+         */
+        com.douyin.im.ApiBrain.refresh();
         home.refresh();
         if (!AppState.convs.isEmpty()) {
             chats.ensureLoaded();
             send.refreshConvs();
         }
+    }
+
+    /**
+     * 返回键：先给登录器，再给当前页，最后才退出。
+     *
+     * 之前没有这个方法 —— 所以登录层开着的时候按返回，系统直接 finish 掉
+     * Activity，用户看到的就是「点返回把整个应用退了」（他截图里那一步）。
+     * overlay 只是加在 content 上的一层 View，它拦不到 key event。
+     */
+    @Override
+    public void onBackPressed() {
+        try {
+            if (settings != null && settings.loginOpen()) {
+                if (settings.loginBack()) return;
+            }
+        } catch (Throwable ignored) { }
+        /*
+         * 在设置页按返回：回到仪表盘，而不是退出。
+         *
+         * 用户的预期是「返回上一级」；只有已经在首页时才该退出。
+         */
+        if (cur != PAGE_HOME) {
+            gotoPage(PAGE_HOME);
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    /** 进程被回收前把当前页存下来，onCreate 用它还原，避免回来被冲回首页。 */
+    @Override
+    protected void onSaveInstanceState(android.os.Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putInt("dshim_page", cur);
     }
 
     @Override

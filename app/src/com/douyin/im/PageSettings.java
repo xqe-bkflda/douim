@@ -35,6 +35,7 @@ public class PageSettings extends ScrollView {
 
     private final MainActivity host;
 
+    // API 页已删：平台/模型入口挪到「代聊 → 后端 → 箭头展开」面板里
     private static final String[] TAB_NAMES = {"代聊", "运行", "数据", "关于"};
 
     /** 顶部横向导航（Segment 自己管高亮和滑块） */
@@ -45,6 +46,17 @@ public class PageSettings extends ScrollView {
     private TextView liveArchive;
     /** 媒体缓存占用那行小字 */
     private TextView liveMedia;
+
+    /** 后端详情展开面板（dsh 备用 API / 外部 API 平台） */
+    private LinearLayout backendDetail;
+    /** 后端模式滑块 */
+    private Segment backendSeg;
+    /** 积分汇总那行（在展开面板内） */
+    private TextView creditsText;
+    /** 展开面板里的外部平台入口（复用 PageApi，已过滤四个平台） */
+    private PageApi detailApi;
+    /** 赞助卡（点「不再显示」后整张藏掉） */
+    private Card sponsorCard;
 
     public PageSettings(MainActivity h) {
         super(h);
@@ -170,95 +182,43 @@ public class PageSettings extends ScrollView {
          * 那个开关只是往插件下发一个配置值、App 自己从没用它判断过。
          * 所以这里不需要重置任何状态 —— 删掉入口即可，行为不变。
          */
+        // ---- 后端卡：Segment 滑块切模式，大箭头展开详情
         Card c1 = new Card(p, "后端", true);
-        /*
-         * 第 3 条：代聊后端的选择 + 后台保活开关都挪到设置页。
-         *
-         * 首页那张卡上原来各有一份，两处都能改同一个开关，用户总会怀疑
-         * 「我在这边改了、那边是不是没同步」。现在只有设置页这一处入口，
-         * 首页只显示状态（运行中 / 未运行），不提供开关。
-         */
-        /*
-         * 第 3 条：分段控件太宽。
-         *
-         * 它原来是 MATCH_PARENT，在 PAD_CARD_H=20 的内边距里横向拉满 320dp ——
-         * 两个选项各占 160dp，字只有 13sp，看着像两块板。现在收窄到 200dp
-         * 靠右对齐，和开关、输入框的右边缘对齐。
-         */
-        final Segment seg = new Segment(host, new String[]{"用 dsh", "外部 API"});
-        seg.select(AppState.useDsh() ? 0 : 1, false);
-        seg.onChange(new Runnable() {
-            public void run() {
-                boolean dsh = seg.selected() == 0;
-                if (dsh == AppState.useDsh()) return;   // 没变，什么都不做
-                AppState.setUseDsh(dsh);
-                LogStore.add("Setting: [代聊后端] → " + (dsh ? "dsh" : "外部 API"));
-                if (dsh) com.douyin.im.LocalApi.start();
-                else com.douyin.im.LocalApi.stop();
-                /*
-                 * 第 2 条：切换后端立刻退出应用。
-                 *
-                 * 后端模式决定的是「引擎往哪儿问」，而这个选择在引擎
-                 * 启动那一刻就已经固化进 AutoReply 了 —— 只改一个
-                 * SharedPreferences 位、不重启引擎，界面显示"已切换"
-                 * 但实际还在用旧后端，这是最难查的一类假象。
-                 * 与其做一半热重载，不如直接退干净，让用户重开。
-                 */
-                toast("已切换，应用即将退出");
-                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
-                        new Runnable() {
-                            public void run() {
-                                Stats.flush(true);
-                                android.os.Process.killProcess(android.os.Process.myPid());
-                            }
-                        }, 700L);
+        backendSeg = new Segment(host, new String[]{"外部 API", "用 dsh"});
+        backendSeg.select(AppState.useDsh() ? 1 : 0, false);
+        backendSeg.onChange(new Runnable() {
+            public void run() { switchBackend(backendSeg.selected() == 1); }
+        });
+        c1.under(wrapPadFull(backendSeg));
+
+        TextView arrow = Ui.tv(host);
+        arrow.setText("展开 ▾");
+        arrow.setTextSize(15);
+        Ui.bold(arrow);
+        arrow.setTextColor(Palette.PRIMARY);
+        arrow.setGravity(Gravity.CENTER);
+        arrow.setPadding(Ui.dp(host, 12), Ui.dp(host, 14), Ui.dp(host, 12), Ui.dp(host, 14));
+        arrow.setClickable(true);
+        arrow.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                boolean show = backendDetail.getVisibility() != VISIBLE;
+                backendDetail.setVisibility(show ? VISIBLE : GONE);
+                arrow.setText(show ? "收起 ▴" : "展开 ▾");
+                if (show) {
+                    buildBackendDetail();
+                    autoRefreshCredits();
+                }
             }
         });
-        /*
-         * 第 4 条：切换模式的按钮"这么偏"。
-         *
-         * 上一版把它塞进 HudKit.row 的右槽，还加了一个 weight(1) 的空档去推它，
-         * 结果那个空档在 WRAP_CONTENT 的横向容器里量出了奇怪的宽度 ——
-         * 分段控件浮在卡片中间，上下各留一大片空白，标签也挤没了。
-         *
-         * 现在不再挤在一行里：标签一行、分段控件整行铺满。
-         * 它本来就该是整行宽的（FlClash 的 Outbound mode 也是整行三格），
-         * 两个选项各占一半，手指落点最大，也谈不上"偏"。
-         */
-        c1.put("代聊走哪", "dsh = 本机模型", null);
-        LinearLayout segWrap = new LinearLayout(host);
-        segWrap.setOrientation(LinearLayout.VERTICAL);
-        segWrap.setPadding(Ui.dp(host, 12), 0, Ui.dp(host, 12), Ui.dp(host, 10));
-        segWrap.addView(seg, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(host, 36)));
-        c1.under(segWrap);
-        /*
-         * 用户 m03698 第 5 条：后台保活这一项整个删掉。
-         *
-         * 上一版还留着一条只读的「运行中 · 已保活」状态行 —— 用户的意思
-         * 是连这一项都不要出现在设置里：保活本来就是引擎的固有行为，
-         * 没有可配的东西，摆一行状态只会让人以为"这里能调"。
-         * 运行状态在仪表盘顶部那颗大按钮上已经说得很清楚了。
-         */
+        c1.under(wrapPadFull(arrow));
 
-        final EditText base = HudKit.input(host, "https://.../v1", 1, true);
-        base.setText(AppState.apiBase());
-        c1.under(base);
-        final EditText key = HudKit.input(host, "sk-...", 1, true);
-        key.setText(AppState.apiKey());
-        c1.under(key);
-        final EditText model = HudKit.input(host, "模型名", 1, true);
-        model.setText(AppState.apiModel());
-        c1.under(model);
-        c1.actions(HudKit.action(host, "保存模型", true, new View.OnClickListener() {
-            public void onClick(View v) {
-                AppState.setApiBase(base.getText().toString().trim());
-                AppState.setApiKey(key.getText().toString().trim());
-                AppState.setApiModel(model.getText().toString().trim());
-                toast("已保存");
-                LogStore.add("Setting: [兜底模型] 已保存");
-            }
-        }));
+        // 积分块已并入展开面板，见 buildBackendDetail()
+
+        backendDetail = new LinearLayout(host);
+        backendDetail.setOrientation(LinearLayout.VERTICAL);
+        backendDetail.setVisibility(GONE);
+        c1.under(backendDetail);
+        buildBackendDetail();
 
         Card c2 = new Card(p, "行为", false);
         c2.put("智能限速", "按群节律限速；关掉 = 秒回",
@@ -356,7 +316,9 @@ public class PageSettings extends ScrollView {
         c4.under(black);
         final EditText ctx = HudKit.input(host, "上下文条数", 1, true);
         ctx.setText(String.valueOf(AppState.contextSize()));
-        c4.under(ctx);
+        // dsh 模式下上下文条数由 DSH 自己决定，这里只对外边 API 模式显示
+        final View ctxWrap = c4.under(ctx);
+        ctxWrap.setVisibility(AppState.useDsh() ? View.GONE : View.VISIBLE);
         c4.actions(
                 HudKit.action(host, "保存范围", true, new View.OnClickListener() {
                     public void onClick(View v) {
@@ -380,7 +342,9 @@ public class PageSettings extends ScrollView {
                 }));
     }
 
-    // ================================================================ 组 2 运行
+    // ================================================================ 组 2 API
+
+    // ================================================================ 组 3 运行
 
     private void buildRun(LinearLayout p) {
         /*
@@ -601,6 +565,114 @@ public class PageSettings extends ScrollView {
                 ? "没有（先去登录）" : AppState.cookie.length() + " 字符", null);
         c2.line();
         c2.put("本地密钥", describeKey(), null);
+
+        /*
+         * 赞助。
+         *
+         * 只做一张卡 + 一个按钮，点开是收款码。不放常驻横幅、不问不弹，
+         * 用户点了才看得见 —— 一个在设置里蹲着的码，比弹窗礼貌得多。
+         */
+        sponsorCard = new Card(p, "支持", false);
+        sponsorCard.put("赞助作者", "请我喝杯水 · 不打赏也能用全部功能", null);
+        sponsorCard.actions(HudKit.action(host, "赞助作者", false,
+                new View.OnClickListener() {
+                    public void onClick(View v) { showSponsor(); }
+                }));
+        // 之前点了「不再显示」只是写了个从来没人读的标志，卡还在。
+        // 现在真藏：标志为真就把整张卡从树上摘掉。
+        if (AppState.sponsorHidden()) sponsorCard.getView().setVisibility(View.GONE);
+    }
+
+    /**
+     * 赞助码弹窗。
+     *
+     * 「不再显示」这个开关是有意做的：有人会反复打开设置，每次都弹一遍码
+     * 就变成骚扰了。关掉之后卡片还在（还能点），只是不再自动弹。
+     */
+    private void showSponsor() {
+        try {
+            final Glass.Sheet sh = Glass.sheet(host, "赞助作者");
+            LinearLayout col = new LinearLayout(host);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setGravity(Gravity.CENTER_HORIZONTAL);
+
+            TextView tip = Ui.tv(host);
+            tip.setText("微信扫码，随意就好。打不打赏功能都一样。");
+            tip.setTextSize(11);
+            tip.setTextColor(Palette.INK_DIM);
+            tip.setGravity(Gravity.CENTER);
+            tip.setPadding(0, 0, 0, Ui.dp(host, 10));
+            col.addView(tip);
+
+            android.widget.ImageView iv = new android.widget.ImageView(host);
+            final android.graphics.Bitmap[] saved = new android.graphics.Bitmap[1];
+            try {
+                java.io.InputStream in = host.getAssets().open("sponsor.png");
+                android.graphics.BitmapFactory.Options opt =
+                        new android.graphics.BitmapFactory.Options();
+                opt.inSampleSize = 2;   // 1200->600，解码内存降到 1/4，别再顶高本就偏高的堆
+                android.graphics.Bitmap bm =
+                        android.graphics.BitmapFactory.decodeStream(in, null, opt);
+                try { if (in != null) in.close(); } catch (Throwable ignored2) { }
+                saved[0] = bm;
+                if (bm != null) iv.setImageBitmap(bm);
+            } catch (Throwable ignored) { }
+            iv.setAdjustViewBounds(true);
+            int side = Math.min(host.getResources().getDisplayMetrics().widthPixels
+                    - Ui.dp(host, 90), Ui.dp(host, 260));
+            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(side, side);
+            ip.gravity = Gravity.CENTER_HORIZONTAL;
+            col.addView(iv, ip);
+
+            sh.view(col);
+            sh.negative("关闭", null);
+            sh.neutral("保存图片", new View.OnClickListener() {
+                public void onClick(View v) { saveSponsor(saved[0]); }
+            });
+            sh.positive("不再显示", new View.OnClickListener() {
+                public void onClick(View v) {
+                    AppState.setSponsorHidden(true);
+                    if (sponsorCard != null) sponsorCard.getView().setVisibility(View.GONE);
+                    toast("关了，这张卡从「关于」里移除，下次不弹了");
+                }
+            });
+            sh.show();
+        } catch (Throwable t) {
+            android.util.Log.e("DouIM", "sponsor dialog", t);
+            String m = String.valueOf(t.getMessage());
+            if (m.length() > 60) m = m.substring(0, 60);
+            toast("打不开赞助码：" + t.getClass().getSimpleName() + " " + m);
+        }
+    }
+
+    /** 把赞助码存进相册（MediaStore，target 34 不用申请存储权限）。 */
+    private void saveSponsor(android.graphics.Bitmap bm) {
+        if (bm == null) { toast("图片没加载出来，存不了"); return; }
+        try {
+            android.content.ContentValues cv = new android.content.ContentValues();
+            cv.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME,
+                    "douim-sponsor-" + System.currentTimeMillis() + ".png");
+            cv.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png");
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                cv.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH,
+                        android.os.Environment.DIRECTORY_PICTURES + "/DouIM");
+            }
+            android.net.Uri uri = host.getContentResolver().insert(
+                    android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+            if (uri == null) { toast("保存失败：拿不到相册位置"); return; }
+            java.io.OutputStream os = host.getContentResolver().openOutputStream(uri);
+            if (os == null) { toast("保存失败：写不了相册"); return; }
+            try {
+                bm.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, os);
+                os.flush();
+            } finally {
+                try { os.close(); } catch (Throwable ignored) { }
+            }
+            toast("已存到相册 Pictures/DouIM");
+        } catch (Throwable t) {
+            android.util.Log.e("DouIM", "sponsor save", t);
+            toast("保存失败：" + t.getClass().getSimpleName());
+        }
     }
 
     // ================================================================ 结构件
@@ -613,9 +685,10 @@ public class PageSettings extends ScrollView {
      */
     private final class Card {
         final LinearLayout body;
+        final LinearLayout box;
 
         Card(LinearLayout parent, String title, boolean first) {
-            LinearLayout box = new LinearLayout(host);
+            box = new LinearLayout(host);
             box.setOrientation(LinearLayout.VERTICAL);
             Glass.apply(box, Glass.CARD);
             box.setPadding(Ui.dp(host, 2), Ui.dp(host, 2),
@@ -648,7 +721,9 @@ public class PageSettings extends ScrollView {
 
         void line() { body.addView(HudKit.hairline(host)); }
 
-        void under(View v) {
+        View getView() { return box; }
+
+        View under(View v) {
             LinearLayout w = new LinearLayout(host);
             w.setOrientation(LinearLayout.VERTICAL);
             w.setPadding(Ui.dp(host, 14), 0, Ui.dp(host, 12), Ui.dp(host, 9));
@@ -656,6 +731,7 @@ public class PageSettings extends ScrollView {
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT));
             body.addView(w);
+            return w;
         }
 
         void actions(View... btns) {
@@ -678,21 +754,52 @@ public class PageSettings extends ScrollView {
         return t;
     }
 
-    /** 刷新依赖实时状态的那几行。 */
+    /**
+     * 刷新依赖实时状态的那几行。
+     *
+     * 必须在后台线程算，这是设置页卡顿的根源 —— 原来这三件事全在主线程：
+     *   · Archive.loadConvs()  把整个会话存档逐行反序列化（几百个会话就是几百次 split）
+     *   · Archive.loadOrig()   再读一遍防撤回原文
+     *   · MediaCache.bytes()   列目录 + 逐个 stat
+     * 而 selectTab 每次都调它 —— 所以「切个 tab 就卡一下」，
+     * 「每次进设置页也卡」是因为 gotoPage 会先 refreshCookie()。
+     *
+     * 现在：主线程只负责把上一次的结果贴上去，真正的读盘放到工作线程，
+     * 而且带防抖 —— 连点几个 tab 只算最后一次。
+     */
     private void refreshLive() {
-        if (liveArchive != null) {
-            try {
-                if (liveMedia != null) {
-                    liveMedia.setText("占用 " + MediaCache.human(MediaCache.bytes()));
-                }
-                liveArchive.setText("占用 " + MediaCache.human(Archive.bytes())
-                        + " · 会话 " + Archive.loadConvs().size() + " 个"
-                        + " · 防撤回原文 " + Archive.loadOrig().size() + " 条");
-            } catch (Throwable e) {
-                liveArchive.setText("读取失败");
+        if (liveArchive == null) return;
+        final long now = System.currentTimeMillis();
+        if (now - liveBusyAt < 400L && livePending) return;   // 刚算过 / 正在算
+        livePending = true;
+        liveBusyAt = now;
+        new Thread(new Runnable() {
+            public void run() {
+                String media = "占用 —";
+                String arch = "读取失败";
+                try {
+                    media = "占用 " + MediaCache.human(MediaCache.bytes());
+                    arch = "占用 " + MediaCache.human(Archive.bytes())
+                            + " · 会话 " + Archive.loadConvs().size() + " 个"
+                            + " · 防撤回原文 " + Archive.loadOrig().size() + " 条";
+                } catch (Throwable ignored) { }
+                final String m = media, a = arch;
+                host.runOnUiThread(new Runnable() {
+                    public void run() {
+                        livePending = false;
+                        try {
+                            if (liveMedia != null) liveMedia.setText(m);
+                            if (liveArchive != null) liveArchive.setText(a);
+                        } catch (Throwable ignored) { }
+                    }
+                });
             }
-        }
+        }, "settings-live").start();
     }
+
+    /** 上一次读盘的时间 / 有没有在算 */
+    private volatile long liveBusyAt = 0L;
+    private volatile boolean livePending = false;
 
     private boolean notifAccess() {
         try {
@@ -737,6 +844,182 @@ public class PageSettings extends ScrollView {
         if (k == null) k = "";
         return k.length() <= 8 ? k
                 : k.substring(0, 4) + "…" + k.substring(k.length() - 4);
+    }
+
+    // ------------------------------------------------------------ 积分 / 后端面板工具
+
+    private String fmtCredit(double v) {
+        if (v == (long) v) return String.valueOf((long) v);
+        return String.format(java.util.Locale.US, "%.1f", v);
+    }
+
+    private void updateCreditsText() {
+        if (creditsText == null) return;
+        double t = AppState.totalCredit();
+        long at = AppState.creditUpdatedAt();
+        String when = at <= 0 ? "尚未刷新"
+                : new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US)
+                        .format(new java.util.Date(at));
+        creditsText.setText("全部账号积分  " + fmtCredit(t) + "   · " + when);
+    }
+
+    /** 给卡片里塞一段带内边距的 TextView。 */
+    private LinearLayout wrapPad(View v) {
+        return wrapPadEx(v, Ui.dp(host, 14), Ui.dp(host, 12), Ui.dp(host, 8));
+    }
+    private LinearLayout wrapPadFull(View v) {
+        return wrapPadEx(v, Ui.dp(host, 12), Ui.dp(host, 12), Ui.dp(host, 10));
+    }
+    private LinearLayout wrapPadEx(View v, int left, int right, int bottom) {
+        LinearLayout w = new LinearLayout(host);
+        w.setOrientation(LinearLayout.VERTICAL);
+        w.setPadding(left, 0, right, bottom);
+        w.addView(v, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        return w;
+    }
+
+    /** 后端模式切换用的胶囊按钮。 */
+    private TextView pill(String label, boolean active) {
+        TextView t = Ui.tv(host);
+        t.setText(label);
+        t.setTextSize(11);
+        Ui.bold(t);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(Ui.dp(host, 6), Ui.dp(host, 8), Ui.dp(host, 6), Ui.dp(host, 8));
+        stylePill(t, active);
+        return t;
+    }
+    private void stylePill(TextView t, boolean active) {
+        t.setTextColor(active ? Palette.ON_PRIMARY : Palette.INK_DIM);
+        t.setBackground(Glass.drawable(host,
+                active ? Glass.PILL_PRIMARY : Glass.PILL_GHOST, false, t));
+    }
+
+    /** 切后端模式，换完就退应用（引擎启动时固化后端，必须重开才生效）。 */
+    private void switchBackend(boolean dsh) {
+        if (dsh == AppState.useDsh()) { toast("已经是这个模式了"); return; }
+        AppState.setUseDsh(dsh);
+        LogStore.add("Setting: [后端] → " + (dsh ? "dsh" : "外部 API"));
+        if (dsh) com.douyin.im.LocalApi.start(); else com.douyin.im.LocalApi.stop();
+        toast("已切换，应用即将退出");
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+            public void run() {
+                Stats.flush(true);
+                android.os.Process.killProcess(android.os.Process.myPid());
+            }
+        }, 700L);
+    }
+
+    /** 箭头展开的详情面板：dsh 显示插件链接+备用API，外部API显示平台+当前配置。 */
+    private void buildBackendDetail() {
+        backendDetail.removeAllViews();
+        if (AppState.useDsh()) {
+            backendDetail.addView(infoLine("插件链接", "链接成功"));
+            // 没配备用 API 就一行字都不显示
+            String fbBase = AppState.fallbackApiBase();
+            String fbModel = AppState.fallbackApiModel();
+            boolean hasFallback = (fbBase != null && !fbBase.trim().isEmpty())
+                    || (fbModel != null && !fbModel.trim().isEmpty());
+            if (hasFallback) backendDetail.addView(infoLine("备用API选择", "dsh 不通时 App 自己问模型"));
+            backendDetail.addView(fieldHead("API 地址", "https://.../v1"));
+            final EditText base = Ui.field(host, "https://.../v1", 13, 1, true);
+            base.setText(AppState.fallbackApiBase());
+            backendDetail.addView(wrapPad(base));
+            backendDetail.addView(fieldHead("API 密钥", "只存本机"));
+            final EditText key = Ui.field(host, "sk-...", 13, 1, true);
+            key.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                    | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            key.setText(AppState.fallbackApiKey());
+            backendDetail.addView(wrapPad(key));
+            backendDetail.addView(fieldHead("模型名", "例如 deepseek-chat"));
+            final EditText model = Ui.field(host, "模型名", 13, 1, true);
+            model.setText(AppState.fallbackApiModel());
+            backendDetail.addView(wrapPad(model));
+            TextView save = pill("保存备用 API", true);
+            save.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    AppState.setFallbackApiBase(base.getText().toString().trim());
+                    AppState.setFallbackApiKey(key.getText().toString().trim());
+                    AppState.setFallbackApiModel(model.getText().toString().trim());
+                    LogStore.add("Setting: [dsh 备用 API] 已保存");
+                    toast("备用 API 已保存");
+                }
+            });
+            backendDetail.addView(wrapPad(save));
+        } else {
+            // 四个平台的登录/模型入口，直接复用 PageApi（已过滤其余平台）。
+            // PageApi 自带「当前使用 平台/模型/状态」卡，这里不再重复加，
+            // 免得出现两处当前使用平台/模型。
+            if (detailApi == null) detailApi = new PageApi(host);
+            backendDetail.addView(detailApi.root);
+            // 手动填 key 的那一栏 PageApi 自带，这里不再重复
+
+            // ---- 积分块：并入展开面板内，紧跟着平台列表
+            TextView sep = Ui.tv(host);
+            sep.setText("积分");
+            sep.setTextSize(10);
+            sep.setLetterSpacing(0.08f);
+            Ui.bold(sep);
+            sep.setTextColor(Ui.INK_FAINT);
+            sep.setPadding(Ui.dp(host, 14), Ui.dp(host, 14), Ui.dp(host, 12), Ui.dp(host, 2));
+            backendDetail.addView(sep);
+
+            creditsText = Ui.tv(host);
+            creditsText.setTextSize(15);
+            Ui.bold(creditsText);
+            creditsText.setTextColor(Palette.PRIMARY);
+            backendDetail.addView(wrapPad(creditsText));
+            updateCreditsText();
+            // 刷新改为「展开面板时自动刷新」，见箭头 onClick → autoRefreshCredits()
+        }
+    }
+
+    /** 展开后端面板时后台拉一次积分，回来更新文本（不卡 UI 线程）。 */
+    private void autoRefreshCredits() {
+        new Thread(new Runnable() {
+            public void run() {
+                final double t = CreditService.refreshSync();
+                AppState.setCreditUpdatedAt(System.currentTimeMillis());
+                if (creditsText != null) creditsText.post(new Runnable() {
+                    public void run() {
+                        updateCreditsText();
+                    }
+                });
+            }
+        }, "credit-ui-refresh").start();
+    }
+
+    private String channelName(String id) {
+        LoginChannels.Channel ch = LoginChannels.byId(id);
+        return ch == null ? id : ch.name;
+    }
+
+    private View infoLine(String label, String value) {
+        TextView t = Ui.tv(host);
+        t.setText(label + "：" + value);
+        t.setTextSize(12);
+        Ui.font(t);
+        t.setTextColor(Palette.INK_DIM);
+        return wrapPad(t);
+    }
+
+    private View fieldHead(String title, String hint) {
+        TextView t = Ui.tv(host);
+        t.setText(title + "  · " + hint);
+        t.setTextSize(10);
+        t.setTextColor(Palette.INK_FAINT);
+        return wrapPad(t);
+    }
+
+    /** 登录器开着吗（给 MainActivity 判返回键用） */
+    public boolean loginOpen() {
+        return detailApi != null && detailApi.loginOpen();
+    }
+
+    public boolean loginBack() {
+        return detailApi != null && detailApi.loginBack();
     }
 
     /** 主壳切到本页时调。 */

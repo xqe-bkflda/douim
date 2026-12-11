@@ -442,6 +442,11 @@ public final class Glass {
             return button(text, false, l);
         }
 
+        /** 第三个按钮（次要样式）：保存 / 中立操作这种。 */
+        public Sheet neutral(String text, final View.OnClickListener l) {
+            return button(text, false, l);
+        }
+
         private Sheet button(String text, boolean primary, final View.OnClickListener l) {
             android.widget.Button b = Ui.btn(ctx);
             b.setText(text);

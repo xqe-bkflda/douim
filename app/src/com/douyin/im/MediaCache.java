@@ -358,21 +358,27 @@ public final class MediaCache {
     /** 清空全部缓存的媒体文件（设置页那个按钮） */
     public static void clearAll() {
         synchronized (LOCK) {
+            /*
+             * 递归删（和 Archive.clearAll 同一个理由）。
+             *
+             * 原来只删一层，遇到子目录就漏；而且 `INDEX` 那个跳过条件
+             * 在递归里没有意义 —— 索引文件本来就要跟着重建，留着它反而
+             * 让 recs() 以为还有些文件存在。
+             */
             File[] fs = dir().listFiles();
             if (fs != null) {
                 for (File f : fs) {
-                    if (f.getName().equals(INDEX)) continue;
-                    try { f.delete(); } catch (Throwable ignored) { }
+                    try {
+                        if (f.isDirectory()) Archive.wipe(f);
+                        f.delete();
+                    } catch (Throwable ignored) { }
                 }
             }
             RECS.clear();
             save();
         }
         // 加密原图那一份也要清（用户点「清空全部缓存」时不该留下一堆 HEIC）
-        try {
-            File[] os = originDir().listFiles();
-            if (os != null) for (File f : os) f.delete();
-        } catch (Throwable ignored) { }
+        try { Archive.wipe(originDir()); } catch (Throwable ignored) { }
         synchronized (IMM) { IMM.clear(); }
         Img.clearMem();
     }
@@ -539,7 +545,9 @@ public final class MediaCache {
                 continue;
             }
             String fmt = ImgDec.sniff(plain);
-            Bitmap b = ImgDec.decode(plain, 2048);
+            // 内存翻倍排查：原图长边 2048→1280。1280 足够详情/大图看，
+            // 单张解码内存从约 16MB 降到约 6MB，是本轮内存涨到 400M 的主因之一。
+            Bitmap b = ImgDec.decode(plain, 1280);
             if (b == null) {
                 d.error = "解密成功但解不成位图，格式=" + (fmt.isEmpty() ? "未知" : fmt)
                         + (ImgDec.FMT_HEIC.equals(fmt) ? "（HEIC 需要 API 28+ 的 HEIF 解码器）" : "");
@@ -674,20 +682,45 @@ public final class MediaCache {
         } catch (Throwable ignored) { }
     }
 
-    /** 原图解码后的内存缓存（最多 6 张 2048 长边，一张约 16MB，够点开就秒出）。 */
+    /**
+     * 原图解码后的内存缓存。
+     *
+     * 内存翻倍排查：原来是「最多 6 张 2048 长边」，一张约 16MB，光这格就能吃到
+     * 96MB；而且消息一到就 warmOrigin 主动预热，等于常驻。现在改成双上限：
+     * 张数 6→3、总字节封顶 24MB、解码长边 2048→1280（见 resolveEncrypted）。
+     * accessOrder=true 让 get 也刷新顺序，淘汰时迭代 keySet 拿到的就是最久没用的。
+     */
     private static final java.util.LinkedHashMap<String, Bitmap> IMM =
-            new java.util.LinkedHashMap<String, Bitmap>(8, 0.75f, true) {
-                protected boolean removeEldestEntry(java.util.Map.Entry<String, Bitmap> e) {
-                    return size() > 6;
-                }
-            };
+            new java.util.LinkedHashMap<String, Bitmap>(4, 0.75f, true);
+    private static long immBytes = 0L;
+    private static final long IMM_MAX_BYTES = 24L * 1024 * 1024;
+
+    /** 位图占用字节数，老机型没有 getAllocationByteCount 就退到 getByteCount。 */
+    private static long bmpBytes(Bitmap b) {
+        if (b == null) return 0L;
+        try { return b.getAllocationByteCount(); }
+        catch (Throwable t) { return b.getByteCount(); }
+    }
 
     private static Bitmap immMem(String tag) {
         synchronized (IMM) { return IMM.get(tag); }
     }
 
     private static void putImmMem(String tag, Bitmap b) {
-        synchronized (IMM) { IMM.put(tag, b); }
+        synchronized (IMM) {
+            Bitmap old = IMM.remove(tag);          // 同 tag 重放：先扣掉旧的，避免计数虚高
+            immBytes -= bmpBytes(old);
+            IMM.put(tag, b);
+            immBytes += bmpBytes(b);
+            // 先按张数、再按总字节，从最老的开始淘汰；不 recycle，图可能还在 ImageView 上
+            while (IMM.size() > 3 || immBytes > IMM_MAX_BYTES) {
+                String eldest = null;
+                for (String k : IMM.keySet()) { eldest = k; break; }
+                if (eldest == null) break;
+                Bitmap victim = IMM.remove(eldest);
+                immBytes -= bmpBytes(victim);
+            }
+        }
     }
 
     /** 只留 url 的前 60 字和 host，日志里够定位了，不至于几千字刷屏。 */
@@ -772,23 +805,33 @@ public final class MediaCache {
     /**
      * data:image/webp;base64,... 的内存缓存。
      *
-     * 这类图是 msg_type=27（故事图片）带过来的，整张图就几十万字符，
-     * 每次都 Base64 解码会很卡（一张 200KB 的图解码要几十毫秒），
-     * 所以解一次就留在内存里。上限 30 张按插入顺序淘汰。
+     * 内存翻倍排查：原来「最多 30 张 1600 长边」常驻，30 张能到几十 MB。
+     * 现在张数 30→12、总字节封顶 12MB、解码长边 1600→1000（见 decodeDataUrl）。
+     * accessOrder 由 false 改 true，get 也刷新顺序，LRU 更符合实际使用。
      */
     private static final java.util.LinkedHashMap<String, Bitmap> DATA_MEM =
-            new java.util.LinkedHashMap<String, Bitmap>(16, 0.75f, false) {
-                protected boolean removeEldestEntry(java.util.Map.Entry<String, Bitmap> e) {
-                    return size() > 30;
-                }
-            };
+            new java.util.LinkedHashMap<String, Bitmap>(16, 0.75f, true);
+    private static long dataBytes = 0L;
+    private static final long DATA_MAX_BYTES = 12L * 1024 * 1024;
 
     private static Bitmap dataMem(String dataUrl) {
         synchronized (DATA_MEM) { return DATA_MEM.get(dataUrl); }
     }
 
     private static void putDataMem(String dataUrl, Bitmap b) {
-        synchronized (DATA_MEM) { DATA_MEM.put(dataUrl, b); }
+        synchronized (DATA_MEM) {
+            Bitmap old = DATA_MEM.remove(dataUrl);
+            dataBytes -= bmpBytes(old);
+            DATA_MEM.put(dataUrl, b);
+            dataBytes += bmpBytes(b);
+            while (DATA_MEM.size() > 12 || dataBytes > DATA_MAX_BYTES) {
+                String eldest = null;
+                for (String k : DATA_MEM.keySet()) { eldest = k; break; }
+                if (eldest == null) break;
+                Bitmap victim = DATA_MEM.remove(eldest);
+                dataBytes -= bmpBytes(victim);
+            }
+        }
     }
 
     /** 把 data:image/xxx;base64,AAAA 解成位图。解不出来返回 null。 */
@@ -806,7 +849,8 @@ public final class MediaCache {
             android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.length, o);
             int w = o.outWidth, h = o.outHeight;
             int sample = 1;
-            while (w / sample > 1600 || h / sample > 1600) sample *= 2;
+            // 内存翻倍排查：内嵌图长边 1600→1000，配合 DATA_MEM 12 张 + 12MB 字节封顶
+            while (w / sample > 1000 || h / sample > 1000) sample *= 2;
             o = new android.graphics.BitmapFactory.Options();
             o.inSampleSize = sample;
             o.inPreferredConfig = Bitmap.Config.ARGB_8888;

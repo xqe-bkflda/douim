@@ -367,10 +367,15 @@ public final class LocalApi {
                  *
                  * 现在 /inbox 取的时候就已经标记了，这一步是幂等的空操作 ——
                  * 留着是因为旧版插件还会调它，删掉会让旧插件拿到 404。
+                 *
+                 * 但外部 API 模式下（代聊是 ApiBrain）这一刀必须收住：插件
+                 * 拿到消息后只跳过、不回，却把 /take 的锁落死，ApiBrain 就
+                 * 再也取不到这条。所以这条路径下 /take 是纯空操作，
+                 * 取走权只归 ApiBrain。
                  */
                 long up = 0;
                 try { up = Long.parseLong(String.valueOf(qs.get("seq")).trim()); } catch (Exception ignored) { }
-                Inbox.markTaken(up);
+                if (AppState.useDsh()) Inbox.markTaken(up);
                 json = "{\"ok\":true,\"last\":" + Inbox.lastSeq() + "}";
             } else if ("/release".equals(path)) {
                 /*
@@ -599,6 +604,15 @@ public final class LocalApi {
         sb.append(",\"promptAll\":\"").append(esc(AppState.effectivePrompt())).append("\"");
         sb.append(",\"fdSplit\":").append(AppState.fdSplit());
         sb.append(",\"useDsh\":").append(AppState.useDsh());
+        /*
+         * appReply：这条回复由 App 自己发（外部 API 模式，见 ApiBrain）。
+         *
+         * 必须有这个字段，否则会出现「一条消息回两遍」——
+         * 插件读到 useDsh=false 会走它自己的 askFallback，而 App 这边
+         * ApiBrain 也在问同一个模型，两边各发一条。
+         * 插件看到 appReply=true 就完全不回，只负责维护会话状态。
+         */
+        sb.append(",\"appReply\":").append(!AppState.useDsh());
         sb.append(",\"promptHead\":\"").append(esc(AppState.promptHead())).append("\"");
         sb.append(",\"promptTail\":\"").append(esc(AppState.promptTail())).append("\"");
         sb.append(",\"whitelist\":\"").append(esc(AppState.whitelistRaw())).append("\"");
@@ -608,6 +622,21 @@ public final class LocalApi {
         sb.append(",\"apiBase\":\"").append(esc(AppState.apiBase())).append("\"");
         sb.append(",\"apiKey\":\"").append(esc(AppState.apiKey())).append("\"");
         sb.append(",\"apiModel\":\"").append(esc(AppState.apiModel())).append("\"");
+        // 诊断用：代聊线程该不该跑、为什么没跑
+        sb.append(",\"loginChannel\":\"").append(esc(AppState.loginChannel())).append("\"");
+        sb.append(",\"loginModel\":\"").append(esc(AppState.loginModel())).append("\"");
+        sb.append(",\"activeAccount\":\"").append(esc(AppState.activeAccount())).append("\"");
+        sb.append(",\"apiWire\":\"").append(esc(AppState.apiWire())).append("\"");
+        sb.append(",\"apiKeyless\":").append(AppState.apiKeyless());
+        /*
+         * dsh 备用 API：dsh 不通时 App/插件改问这条模型。
+         * 这三个字段填在「设置 → 代聊 → 后端 → 使用deepseekharness ▲」面板里。
+         */
+        sb.append(",\"fallbackApiBase\":\"").append(esc(AppState.fallbackApiBase())).append("\"");
+        sb.append(",\"fallbackApiKey\":\"").append(esc(AppState.fallbackApiKey())).append("\"");
+        sb.append(",\"fallbackApiModel\":\"").append(esc(AppState.fallbackApiModel())).append("\"");
+        sb.append(",\"brainShouldRun\":").append(ApiBrain.shouldRun());
+        sb.append(",\"brainRunning\":").append(ApiBrain.current().isRunning());
         sb.append(",\"defaultHead\":\"").append(esc(AppState.DEFAULT_PROMPT_HEAD)).append("\"");
         sb.append(",\"defaultTail\":\"").append(esc(AppState.DEFAULT_PROMPT_TAIL)).append("\"");
         sb.append(",\"port\":").append(AppState.apiPort());
@@ -1027,15 +1056,21 @@ public final class LocalApi {
     }
 
     /**
-     * 把 since 之后的消息交给插件，**并且在同一个原子操作里标记成已取**。
+     * 把 since 之后的消息交给插件。
      *
-     * 以前用的是 Inbox.since() —— 只读不标记，"已取"要等插件处理完再单独
-     * 调一次 /take?seq=N。两步之间有空隙，插件那边只要并发轮询，或者中途
-     * 被杀掉重启，同一批消息就会被取第二遍、第三遍。
-     * 用户看到的「一次消息 DSH 开三个对话、聊天里重复回三次」就是这么来的。
+     * 取走还是只读，取决于现在谁在代聊：
+     *
+     *   · useDsh() == true —— 代聊是插件，这里 {@link Inbox#take} 取走并落锁，
+     *     插件处理完再调 /take 确认（幂等空操作）。
+     *
+     *   · useDsh() == false —— **代聊是 App 自己的 ApiBrain**。插件只是被
+     *     连着的旧实例，它拿到消息后一看 appReply=true 就跳过，可它照旧会把
+     *     消息 take 走、把锁落死。结果 ApiBrain 的 Inbox.take() 永远拿不到
+     *     这批，表现正是「群聊 @ 我，一条都不回」。所以这条路径必须只读
+     *     （{@link Inbox#since}，不落锁），把取走权留给 ApiBrain。
      */
     private static String inbox(int since) {
-        List<Inbox.Entry> list = Inbox.take(since);
+        List<Inbox.Entry> list = AppState.useDsh() ? Inbox.take(since) : Inbox.since(since);
         StringBuilder sb = new StringBuilder("{\"ok\":true,\"last\":").append(Inbox.lastSeq());
         sb.append(",\"items\":[");
         for (int i = 0; i < list.size(); i++) {

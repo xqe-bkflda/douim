@@ -59,6 +59,19 @@ public final class Archive {
     /** 每个会话最多留多少条，防止存档无限涨 */
     private static final int MAX_PER_CONV = 4000;
 
+    /** 递归删掉一个目录里的所有内容（保留目录本身） */
+    static void wipe(File d) {
+        if (d == null || !d.exists()) return;
+        File[] fs = d.listFiles();
+        if (fs == null) return;
+        for (File f : fs) {
+            try {
+                if (f.isDirectory()) wipe(f);
+                f.delete();
+            } catch (Throwable ignored) { }
+        }
+    }
+
     private static File dir() {
         File d = new File(AppCtx.get().getFilesDir(), "archive");
         if (!d.exists()) d.mkdirs();
@@ -628,8 +641,15 @@ public final class Archive {
 
     /** 清空全部存档（设置页按钮）。 */
     public static void clearAll() {
-        File[] fs = dir().listFiles();
-        if (fs != null) for (File f : fs) f.delete();
+        /*
+         * 必须递归删。
+         *
+         * 原来只删 dir() 下面那一层，写的时候觉得「文件都平铺在这儿」——
+         * 但只要有任何一层子目录（临时解密、按会话分桶、以后加的），
+         * 那部分就永远删不掉，用户看到的就是「点了清空，占用一点没少」。
+         * 递归删对平铺的目录没有代价，对分层的目录是唯一正确的做法。
+         */
+        wipe(dir());
         synchronized (SEEN) { SEEN.clear(); }
         synchronized (LEFT == null ? new Object() : LEFT) { if (LEFT != null) LEFT.clear(); }
         RAW_INDEX.clear();

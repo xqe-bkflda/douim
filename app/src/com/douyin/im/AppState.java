@@ -33,13 +33,13 @@ public final class AppState {
     public static boolean dshOk = true;
     public static String cookie = "";
     public static String myNick = "";
-    /** 代聊后端：true=用 dsh（默认），false=只用外部 API */
+    /** 代聊后端：默认外部 API。换 key 让老版本的 true 失效，全部落到外部 API。 */
     public static boolean useDsh() {
-        return sp == null ? true : sp.getBoolean("useDsh", true);
+        return sp == null ? false : sp.getBoolean("useDsh2", false);
     }
 
     public static void setUseDsh(boolean v) {
-        if (sp != null) sp.edit().putBoolean("useDsh", v).apply();
+        if (sp != null) sp.edit().putBoolean("useDsh2", v).apply();
     }
 
 
@@ -1069,6 +1069,283 @@ public final class AppState {
 
     public static void setApiModel(String v) {
         if (sp != null) sp.edit().putString("apiModel", v == null ? "" : v.trim()).apply();
+    }
+
+    /**
+     * 选中的平台 id（API 页存，见 ApiCatalog 的 82 家）。
+     *
+     * 为什么不从 base 反推平台：好几家共用同一个 base（比如 opencode 的
+     * zen 和 go 是两条不同配额的路），只看地址分不清是哪一家，配额和
+     * 免密钥与否都会判断错。所以平台是独立存的一位。
+     */
+    public static String apiPlatform() {
+        return sp == null ? "" : sp.getString("apiPlatform", "");
+    }
+
+    public static void setApiPlatform(String v) {
+        if (sp != null) sp.edit().putString("apiPlatform", v == null ? "" : v.trim()).apply();
+    }
+
+    /** 这条平台走哪条 wire：openai-chat / anthropic-messages / openai-responses */
+    public static String apiWire() {
+        String v = sp == null ? "" : sp.getString("apiWire", "");
+        return v == null || v.isEmpty() ? "openai-chat" : v;
+    }
+
+    public static void setApiWire(String v) {
+        if (sp != null) sp.edit().putString("apiWire", v == null ? "" : v.trim()).apply();
+    }
+
+    /**
+     * 这个平台是不是免密钥（opencode / 本地三种）。
+     *
+     * 插件那边只认 base+key+model 三样，免密钥的通道要发一整套指纹头，
+     * 它自己拼不出来，所以由 /config 把这个标志下发过去。
+     */
+    public static boolean apiKeyless() {
+        return sp != null && sp.getBoolean("apiKeyless", false);
+    }
+
+    public static void setApiKeyless(boolean v) {
+        if (sp != null) sp.edit().putBoolean("apiKeyless", v).apply();
+    }
+
+    // ---------------------------------------------------------- 登录通道
+
+    /**
+     * 登录账号表 —— 一个平台可以有多个账号。
+     *
+     * 上一版只按平台存一份（`cred:codearts`），所以同一个平台的第二个账号
+     * 会把第一个覆盖掉，而用户看到的只是「登录成功了，但账号还是原来那个」。
+     *
+     * 现在每个账号有独立的 accountId（平台 id + 序号），凭据、登录时间、
+     * 昵称分开存。列表里能看到这个平台下所有账号，点哪个用哪个。
+     */
+
+    /** 某个平台下所有账号的 id，形如 ["codearts#1", "codearts#2"] */
+    public static java.util.List<String> accountsOf(String channelId) {
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        if (sp == null || channelId == null || channelId.isEmpty()) return out;
+        String raw = sp.getString("accs:" + channelId, "");
+        if (raw == null || raw.isEmpty()) return out;
+        for (String one : raw.split(",")) {
+            String t = one.trim();
+            if (!t.isEmpty()) out.add(t);
+        }
+        return out;
+    }
+
+    private static void setAccountsOf(String channelId, java.util.List<String> ids) {
+        if (sp == null || channelId == null) return;
+        StringBuilder sb = new StringBuilder();
+        for (String id : ids) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(id);
+        }
+        sp.edit().putString("accs:" + channelId, sb.toString()).apply();
+    }
+
+    /**
+     * 新增一个账号，返回它的 id。
+     *
+     * 序号取「现有最大 + 1」而不是「数量 + 1」—— 删掉中间一个之后
+     * 用数量算会撞上还活着的那个 id。
+     */
+    public static String newAccount(String channelId) {
+        java.util.List<String> ids = accountsOf(channelId);
+        int max = 0;
+        for (String id : ids) {
+            int at = id.indexOf('#');
+            if (at < 0) continue;
+            try { max = Math.max(max, Integer.parseInt(id.substring(at + 1))); }
+            catch (Throwable ignored) { }
+        }
+        String nid = channelId + "#" + (max + 1);
+        ids.add(nid);
+        setAccountsOf(channelId, ids);
+        return nid;
+    }
+
+    public static void removeAccount(String channelId, String accountId) {
+        java.util.List<String> ids = accountsOf(channelId);
+        ids.remove(accountId);
+        setAccountsOf(channelId, ids);
+        if (sp != null) {
+            sp.edit().remove("cred:" + accountId)
+              .remove("credAt:" + accountId)
+              .remove("credName:" + accountId)
+              .apply();
+        }
+    }
+
+    /** 凭据：按账号 id 存 */
+    public static String accountCred(String accountId) {
+        if (sp == null || accountId == null || accountId.isEmpty()) return "";
+        return sp.getString("cred:" + accountId, "");
+    }
+
+    public static void setAccountCred(String accountId, String v) {
+        if (sp == null || accountId == null || accountId.isEmpty()) return;
+        sp.edit().putString("cred:" + accountId, v == null ? "" : v).apply();
+    }
+
+    public static long accountAt(String accountId) {
+        if (sp == null || accountId == null) return 0L;
+        return sp.getLong("credAt:" + accountId, 0L);
+    }
+
+    public static void setAccountAt(String accountId, long v) {
+        if (sp == null || accountId == null) return;
+        sp.edit().putLong("credAt:" + accountId, v).apply();
+    }
+
+    /** 账号显示名（登录成功后从凭据里猜的，猜不到就显示序号） */
+    public static String accountName(String accountId) {
+        if (sp == null || accountId == null) return "";
+        String v = sp.getString("credName:" + accountId, "");
+        return v == null ? "" : v;
+    }
+
+    public static void setAccountName(String accountId, String v) {
+        if (sp == null || accountId == null) return;
+        sp.edit().putString("credName:" + accountId, v == null ? "" : v.trim()).apply();
+    }
+
+    /** 兼容：老调用点传平台 id，这里返回该平台最新那个账号的凭据 */
+    public static String loginCred(String channelId) {
+        java.util.List<String> ids = accountsOf(channelId);
+        if (ids.isEmpty()) return "";
+        return accountCred(ids.get(ids.size() - 1));
+    }
+
+    public static void setLoginCred(String channelId, String v) {
+        java.util.List<String> ids = accountsOf(channelId);
+        if (ids.isEmpty()) {
+            String nid = newAccount(channelId);
+            setAccountCred(nid, v);
+            setAccountAt(nid, System.currentTimeMillis());
+            return;
+        }
+        setAccountCred(ids.get(ids.size() - 1), v);
+        setAccountAt(ids.get(ids.size() - 1), System.currentTimeMillis());
+    }
+
+    public static long loginAt(String channelId) {
+        java.util.List<String> ids = accountsOf(channelId);
+        if (ids.isEmpty()) return 0L;
+        return accountAt(ids.get(ids.size() - 1));
+    }
+
+    public static void setLoginAt(String channelId, long v) {
+        java.util.List<String> ids = accountsOf(channelId);
+        if (ids.isEmpty()) {
+            String nid = newAccount(channelId);
+            setAccountAt(nid, v);
+            return;
+        }
+        setAccountAt(ids.get(ids.size() - 1), v);
+    }
+
+    /** 当前正在用的账号（accountId），空 = 没选 */
+    public static String activeAccount() {
+        return sp == null ? "" : sp.getString("activeAccount", "");
+    }
+
+    public static void setActiveAccount(String v) {
+        if (sp != null) sp.edit().putString("activeAccount", v == null ? "" : v.trim()).apply();
+    }
+
+    /** 当前正在用哪个登录通道（空 = 没用登录通道，走 API/平台那套） */
+    public static String loginChannel() {
+        return sp == null ? "" : sp.getString("loginChannel", "");
+    }
+
+    public static void setLoginChannel(String v) {
+        if (sp != null) sp.edit().putString("loginChannel", v == null ? "" : v.trim()).apply();
+    }
+
+    // ---------------------------------------------------------- 积分 / 自动签到
+
+    /** 后台自动领积分，默认开。 */
+    public static boolean autoCheckin() {
+        return sp == null || sp.getBoolean("autoCheckin", true);
+    }
+    public static void setAutoCheckin(boolean v) {
+        if (sp != null) sp.edit().putBoolean("autoCheckin", v).apply();
+    }
+    /** 上次自动签到日期（yyyy-MM-dd），每天一次。 */
+    public static String lastCheckinDate() {
+        return sp == null ? "" : sp.getString("lastCheckinDate", "");
+    }
+    public static void setLastCheckinDate(String v) {
+        if (sp != null) sp.edit().putString("lastCheckinDate", v).apply();
+    }
+    public static String lastMagicCheckinDate() {
+        return sp == null ? "" : sp.getString("lastMagicCheckinDate", "");
+    }
+    public static void setLastMagicCheckinDate(String v) {
+        if (sp != null) sp.edit().putString("lastMagicCheckinDate", v).apply();
+    }
+    /** 单账号积分缓存。 */
+    public static double accountCredit(String id) {
+        if (sp == null || id == null) return 0;
+        return sp.getFloat("credit:" + id, 0f);
+    }
+    public static void setAccountCredit(String id, double v) {
+        if (sp == null || id == null) return;
+        sp.edit().putFloat("credit:" + id, (float) v).apply();
+    }
+    /** 所有账号积分总和（CreditService 算好写进来）。 */
+    public static double totalCredit() {
+        return sp == null ? 0 : sp.getFloat("totalCredit", 0f);
+    }
+    public static void setTotalCredit(double v) {
+        if (sp != null) sp.edit().putFloat("totalCredit", (float) v).apply();
+    }
+    /** 积分汇总上次更新时间（毫秒）。 */
+    public static long creditUpdatedAt() {
+        return sp == null ? 0 : sp.getLong("creditAt", 0L);
+    }
+    public static void setCreditUpdatedAt(long v) {
+        if (sp != null) sp.edit().putLong("creditAt", v).apply();
+    }
+    /** dsh 备用 API：dsh 不通时 App 自己问模型用。 */
+    public static String fallbackApiBase() {
+        return sp == null ? "" : sp.getString("fallbackApiBase", "");
+    }
+    public static void setFallbackApiBase(String v) {
+        if (sp != null) sp.edit().putString("fallbackApiBase", v == null ? "" : v.trim()).apply();
+    }
+    public static String fallbackApiKey() {
+        return sp == null ? "" : sp.getString("fallbackApiKey", "");
+    }
+    public static void setFallbackApiKey(String v) {
+        if (sp != null) sp.edit().putString("fallbackApiKey", v == null ? "" : v.trim()).apply();
+    }
+    public static String fallbackApiModel() {
+        return sp == null ? "" : sp.getString("fallbackApiModel", "");
+    }
+    public static void setFallbackApiModel(String v) {
+        if (sp != null) sp.edit().putString("fallbackApiModel", v == null ? "" : v.trim()).apply();
+    }
+
+    /** 当前登录通道选中的模型 */
+    /** 「赞助」提示已被用户关掉（不再自动弹，卡片留着） */
+    public static boolean sponsorHidden() {
+        return sp != null && sp.getBoolean("sponsorHidden", false);
+    }
+
+    public static void setSponsorHidden(boolean v) {
+        if (sp != null) sp.edit().putBoolean("sponsorHidden", v).apply();
+    }
+
+    /** 当前登录通道选中的模型 */
+    public static String loginModel() {
+        return sp == null ? "" : sp.getString("loginModel", "");
+    }
+
+    public static void setLoginModel(String v) {
+        if (sp != null) sp.edit().putString("loginModel", v == null ? "" : v.trim()).apply();
     }
 
     /** 每个会话上次拉到的最大 serverMsgId（落盘，重启后不用重新摸一遍） */

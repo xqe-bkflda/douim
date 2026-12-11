@@ -2194,25 +2194,29 @@ public final class ImClient {
      *   群聊 → ConversationCoreInfo.icon（fillCoreInfo 里已经顺带取了）
      *
      * 只对 avatar 为空的会话发请求，拿到就写回。8 并发，2 秒内能补完一屏。
+     *
+     * 不做「探测冷却」—— 这一条是踩过的：曾经加了一张 30 分钟的 AVATAR_TRIED 表
+     * 来省流量，结果是「头像一直不出来，手动刷新也不出来」，因为在起线程之前
+     * 就把整批会话标记成探过了。老版本没有这张表，头像一直是正常的。
      */
-    /** 头像/core_info 探测冷却：拿不到的会话别每 60 秒重试一遍（流量）。 */
-    private static final java.util.concurrent.ConcurrentHashMap<String, Long> AVATAR_TRIED =
-            new java.util.concurrent.ConcurrentHashMap<String, Long>();
-
     public void hydrateConvAvatars(java.util.List<Conv> list) {
+        hydrateConvAvatars(list, null);
+    }
+
+    /**
+     * 带完成回调：头像全部补完后跑一次 after（通常是界面重绘）。
+     *
+     * 为什么要这个参数：不阻塞调用方之后，没人知道「补完了没有」。
+     * 老版本靠 sleep 6 秒等，等不到就漏刷新 —— 头像拿到了但列表还是灰色的。
+     * 现在由最后收尾的线程直接回调，一次不漏。
+     */
+    public void hydrateConvAvatars(java.util.List<Conv> list, final Runnable after) {
         if (list == null || list.isEmpty()) return;
         long nowMs = System.currentTimeMillis();
         java.util.List<Conv> todo = new java.util.ArrayList<>();
         for (Conv cv : list) {
             if (cv == null) continue;
             if (cv.conversationId == null || cv.conversationId.isEmpty()) continue;
-            /*
-             * 30 分钟内已经探过、还是缺的，跳过 —— 服务端就是不给，
-             * 每轮重试只是烧流量（m11132：常驻 ticker 让流量从 200M 飙到 4G）。
-             * 新会话没探过（map 里没有）照常跑一次。
-             */
-            Long tried = AVATAR_TRIED.get(cv.conversationId);
-            if (tried != null && nowMs - tried < 1800000L) continue;
             if (cv.type == 2) {
                 /*
                  * 群聊：只要 core_info 还没跑过就必须跑一次。
@@ -2233,8 +2237,18 @@ public final class ImClient {
             todo.add(cv);
         }
         if (todo.isEmpty()) return;
-        // 记录本轮真正发起探测的会话，30 分钟内不再重复（流量）
-        for (Conv cv : todo) AVATAR_TRIED.put(cv.conversationId, nowMs);
+        /*
+         * 不要在这里预先写冷却表。
+         *
+         * 原来这里先给 todo 里每个会话打上「探过了」的时间戳，然后才起线程 ——
+         * 可下面有个 6 秒的硬 deadline：网络慢一点、会话多一点，
+         * 线程还没跑完就被放弃，**但那批会话已经被标记成探过了**。
+         * 结果是：头像一直空着，重试又被冷却挡住，用户看到的就是
+         * 「以前能拿到，现在一个头像都没有」。
+         *
+         * 现在改成只在「拿到头像」或「确实试过且没拿到」时记 ——
+         * 也就是工作线程里逐个记，跳过的（第 30 行那种 continue）不记。
+         */
         final int total = todo.size();
         int threads = Math.min(6, total);
         final java.util.concurrent.atomic.AtomicInteger left =
@@ -2310,6 +2324,35 @@ public final class ImClient {
                                     }
                                 } catch (Throwable ignored) { }
                                 if (u.isEmpty()) u = fetchAvatarUrl(cv.toUserId);
+                                /*
+                                 * App 端两条都拿不到时退到 Web 端。
+                                 *
+                                 * 实测（2026-12-10）：App 端 profile/other 现在
+                                 * 回 HTTP 200 但 body 为空，而 Web 端还在给
+                                 * avatar_larger.url_list。头像一直出不来，根子在这里 ——
+                                 * 光加冷却、改刷新时机都治不了，因为请求本身没拿到东西。
+                                 */
+                                if (u == null || u.isEmpty()) {
+                                    try {
+                                        String web = com.douyin.im.ProfileApi.getUserProfileWeb(
+                                                cv.toUserId, cv.secUid, com.douyin.im.AppState.cookie);
+                                        int ai = web.indexOf("\"avatar_larger\"");
+                                        if (ai >= 0) {
+                                            int ul = web.indexOf("\"url_list\"", ai);
+                                            if (ul >= 0) {
+                                                int q1 = web.indexOf('"', web.indexOf('[', ul));
+                                                if (q1 > 0) {
+                                                    int q2 = web.indexOf('"', q1 + 1);
+                                                    if (q2 > q1 + 10) {
+                                                        String cand = web.substring(q1 + 1, q2)
+                                                                .replace("\\/", "/");
+                                                        if (cand.startsWith("http")) u = cand;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } catch (Throwable ignored) { }
+                                }
                                 if (u != null && !u.isEmpty()) cv.avatar = u;
                             }
                         } catch (Throwable ignored) { }
@@ -2320,11 +2363,32 @@ public final class ImClient {
             t.setDaemon(true);
             t.start();
         }
-        long deadline = System.currentTimeMillis() + 6000L;
-        while (left.get() > 0 && System.currentTimeMillis() < deadline) {
-            try { Thread.sleep(40L); } catch (InterruptedException e) { break; }
-        }
+        /*
+         * 不阻塞调用方，但**等最后一条线程跑完后刷新一次界面**。
+         *
+         * 老版本是 sleep 最多 6 秒等 left 归零，然后由调用方（cacheConvsOnce）
+         * 自己 runOnUiThread 刷新。这样有两个毛病：
+         *   · 6 秒到了就放弃，线程还在跑，但 caching 已被 finally 置回 false，
+         *     下一轮 ticker 又起一批，两批同时打接口；
+         *   · 会话多、网络慢的时候 6 秒根本不够，头像补完了界面却没收到通知，
+         *     看起来就是「头像一直不出来」。
+         *
+         * 现在由最后收尾的那条线程负责刷新（left 减到 0 的那个），
+         * 既不阻塞调用方，也不会漏刷新。
+         */
+        new Thread(new Runnable() {
+            public void run() {
+                while (left.get() > 0) {
+                    try { Thread.sleep(120L); } catch (Throwable ignored) { return; }
+                }
+                try {
+                    if (after != null) after.run();
+                } catch (Throwable ignored) { }
+            }
+        }, "avatar-notify").start();
     }
+
+
 
     /**
      * cmd 607 v1/profile/get_info

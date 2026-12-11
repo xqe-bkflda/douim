@@ -108,9 +108,8 @@ public class KeepAliveService extends Service implements AutoReply.Log {
         // 于是 setMsgCursor / setWm 全是空操作 —— 游标和水位永远落不了盘，
         // 每次重启重拉几 MB 历史，每个会话每轮都当「第一次见到」拉 8 条完整消息。
         com.douyin.im.AppState.init(getApplicationContext());
-        // 切到外部 API 模式后不该再开本地端口（设置页里 stop() 过了，
-        // 但服务被系统拉起来时又会 start()，端口就偷偷回来了）。
-        if (com.douyin.im.AppState.useDsh()) LocalApi.start();
+        // 只有 dsh 模式才开本地端口；外部 API 模式服务被系统拉起时也保持关闭
+        if (AppState.useDsh()) LocalApi.start(); else LocalApi.stop();
         startForeground(NOTI_ID, buildNotification("正在监听消息", "指令：/取信息 · /发包 · /id"));
         acquireWake();
 
@@ -168,9 +167,18 @@ public class KeepAliveService extends Service implements AutoReply.Log {
         engine.start();
         started = true;
         note("✅ 引擎已启动 · uid=" + uid);
+        /*
+         * 外部 API 模式：代聊由 App 自己跑（见 ApiBrain）。
+         *
+         * 这条必须在引擎起来之后再调 —— ApiBrain 要发消息，得先有
+         * KeepAliveService.client() 那条 ImClient。之前外部 API 模式
+         * 全靠 dsh 插件来取收件箱，没装 dsh 的人一句话都收不到。
+         */
+        com.douyin.im.ApiBrain.refresh();
     }
 
     private void shutdown() {
+        com.douyin.im.ApiBrain.current().stop();
         if (engine != null) { engine.stop(); engine = null; }
         engineClient = null;
         started = false;

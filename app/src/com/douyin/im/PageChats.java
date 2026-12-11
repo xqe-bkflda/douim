@@ -2590,6 +2590,12 @@ public class PageChats extends LinearLayout {
         return null;
     }
 
+    /** "1428992248785912" → long（解析失败给 0） */
+    private static long uidOf(String s) {
+        if (s == null || s.isEmpty()) return 0L;
+        try { return Long.parseLong(s.trim()); } catch (Throwable e) { return 0L; }
+    }
+
     private static boolean isHttp(String url) {
         return url != null && (url.startsWith("http://") || url.startsWith("https://"));
     }

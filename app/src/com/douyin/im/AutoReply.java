@@ -1278,7 +1278,7 @@ public class AutoReply {
                     // 投递的是原文（/cai xxx）：插件靠开头的 / 认出「这是主人直接问我」，
                     // 真正给模型看的时候再由插件把 /cai 剥掉 —— 只在一处剥，模型永远看不到前缀。
                     Inbox.push(cid1,
-                            msg.conversationType == 0 ? convType(conv) : msg.conversationType,
+                            cid1.startsWith("0:1:") ? 1 : (msg.conversationType == 0 ? convType(conv) : msg.conversationType),
                             msg.shortId != 0 ? msg.shortId : conv.shortId,
                             msg.sender, senderLabel(conv, msg.sender), cmd, msg.createTime,
                             false, true, false, "", msg.serverMsgId);
@@ -1290,7 +1290,7 @@ public class AutoReply {
                     String cid0 = (msg.conversationId == null || msg.conversationId.isEmpty())
                             ? conv.conversationId : msg.conversationId;
                     Inbox.push(cid0,
-                            msg.conversationType == 0 ? convType(conv) : msg.conversationType,
+                            cid0.startsWith("0:1:") ? 1 : (msg.conversationType == 0 ? convType(conv) : msg.conversationType),
                             msg.shortId != 0 ? msg.shortId : conv.shortId,
                             msg.sender, senderLabel(conv, msg.sender), cmd, msg.createTime,
                             false, true, false, "", msg.serverMsgId);
@@ -1376,7 +1376,14 @@ public class AutoReply {
                  */
                 boolean cmdish = cardText != null && (isSelfCommand(cardText)
                         || isBlackAddCmd(cardText) || isBlackRmCmd(cardText) || isCaiCmd(cardText));
-                boolean keep = at || ctype == 1 || cmdish;
+                /*
+                 * 私聊用会话 ID 前缀判（0:1:x:y），不要只信 msg.conversationType。
+                 * 服务端偶尔把私聊错标成 conversationType=2，只信 ctype 会让
+                 * 私聊 keep=false、cardText 被置空，最后一进收件箱 —— 表现正是
+                 * 「别人私聊有 RX 日志但没回复」。ImClient.convTypeOf 也是认这个前缀。
+                 */
+                boolean isPrivate = conv.conversationId != null && conv.conversationId.startsWith("0:1:");
+                boolean keep = at || ctype == 1 || isPrivate || cmdish;
                 /*
                  * 我自己说的话一律不再进收件箱。
                  *
@@ -1411,7 +1418,7 @@ public class AutoReply {
                  * 群里的表情直接丢；私聊的表情只保留成一句轻描淡写的说明（不当作提问）。
                  */
                 if (cardText != null && msg.messageType == 5) {
-                    if (ctype != 1) {
+                    if (!isPrivate && ctype != 1) {
                         cardText = null;
                     } else if (cardText.matches("^\\s*\\[[^\\]]{1,12}\\]\\s*$")) {
                         cardText = "（发了一个表情）";
@@ -1464,17 +1471,41 @@ public class AutoReply {
                      * 这里不再重复做 —— 否则同一张图会 warm 两遍。
                      */
                     Inbox.push(cid,
-                            msg.conversationType == 0 ? convType(conv) : msg.conversationType,
+                            isPrivate ? 1 : (msg.conversationType == 0 ? convType(conv) : msg.conversationType),
                             msg.shortId != 0 ? msg.shortId : conv.shortId,
                             // 用干净名字，别把 "(56)" 这种未读数当成群人数喂给模型
                             msg.sender, senderLabel(conv, msg.sender), plainText.trim(), msg.createTime,
                             at, false, AppState.isAdmin(msg.sender), imgU, msg.serverMsgId,
                             msg.messageType);
                 }
-            } catch (Throwable ignored) { }
+            } catch (Throwable ex) {
+                LogStore.add("INBOX-ERR: " + ex);
+            }
         }
         if (!z) {
             if (this.logOthers) noteOther(msg, plainText);
+            /*
+             * 保底补投（私聊专用）。
+             *
+             * 上面 !mine 那段判定链很长（撤回 / @ / isRecentSelf / isBlankContent /
+             * msg_type=5 表情 / 黑名单……），任何一处提前 return 或抛异常，
+             * 私聊消息就不会进收件箱 —— 表现正是「别人私聊有 RX 日志但没回复」。
+             * 这里在 noteOther（已证明是有效的新消息）之后补一次。
+             * 私聊必须按会话 ID 前缀（0:1:）判，不能看 msg.conversationType：
+             * 服务端会把私聊错标成 2，只信它就会把目标消息全排除掉。
+             * Inbox.push 内部按 serverMsgId 去重，正常路径投过的不会重复。
+             */
+            if (plainText != null && !plainText.trim().isEmpty()
+                    && conv != null && conv.conversationId != null
+                    && conv.conversationId.startsWith("0:1:")
+                    && !AppState.isBlack(conv.conversationId)) {
+                Inbox.push(conv.conversationId,
+                        1,
+                        msg.shortId != 0 ? msg.shortId : conv.shortId,
+                        msg.sender, senderLabel(conv, msg.sender), plainText.trim(), msg.createTime,
+                        false, false, false, "", msg.serverMsgId, msg.messageType);
+                LogStore.add("INBOX-FALLBACK: " + clip(plainText.trim(), 30));
+            }
             return;
         }
         if (plainText == null) {

@@ -335,10 +335,80 @@ public final class ProfileApi {
             // profile/other 的 user 可能为 null，先取 user 对象再读字段
             String u = str(body, "store_region");
             if (!u.isEmpty()) return u;
-            return "";
-        } catch (Throwable e) {
-            return "";
+        } catch (Throwable ignored) { }
+
+        /*
+         * App 端接口拿不到就退到 Web 端。
+         *
+         * 这是实测出来的差异（2026-12-10）：
+         *   App 端  api3-core-c.amemv.com/…/profile/other/   → HTTP 200 但 body 空
+         *   App 端  api3-core-c.amemv.com/…/profile/self/    → 有 store_region
+         *   Web 端  www.douyin.com/aweme/v1/web/user/profile/other/ → 有 ip_location
+         *
+         * 也就是说「查别人的归属地」这条 App 接口已经不返回内容了，
+         * 而 Web 端还在给，字段名也不一样：Web 端是 **ip_location**
+         * （值形如「IP属地：广东」），不是 store_region。
+         * 上一版只读 store_region、只打 App 端，所以归属地整个消失了。
+         */
+        try {
+            String web = getUserProfileWeb(uid, secUid, cookie);
+            String loc = str(web, "ip_location");
+            if (!loc.isEmpty()) {
+                // 「IP属地：广东」→ 广东（只留地区名）
+                int p = loc.indexOf('：');
+                if (p < 0) p = loc.indexOf(':');
+                if (p >= 0) loc = loc.substring(p + 1).trim();
+                return loc;
+            }
+        } catch (Throwable ignored) { }
+        return "";
+    }
+
+    /**
+     * Web 端的用户资料接口（游客态也能打，登录态字段更全）。
+     *
+     * 和 App 端那套的区别不只是域名：参数用的是 webapp 一组
+     * （aid=6383 / device_platform=webapp），UA 必须是浏览器 UA，
+     * 用 App 的 UA 打这个域名会回空。
+     */
+    public static String getUserProfileWeb(long uid, String secUid, String cookie) throws Exception {
+        StringBuilder url = new StringBuilder("https://www.douyin.com/aweme/v1/web/user/profile/other/?")
+                .append("device_platform=webapp&aid=6383&channel=channel_pc_web")
+                .append("&publish_video_strategy_type=2&version_code=170400&version_name=17.4.0")
+                .append("&cookie_enabled=true&platform=PC");
+        // 这个接口认 sec_user_id 更准，没有就用 user_id（两个都带也能过）
+        if (secUid != null && !secUid.isEmpty()) {
+            url.append("&sec_user_id=").append(URLEncoder.encode(secUid, "UTF-8"));
         }
+        if (uid > 0) url.append("&user_id=").append(uid);
+        return getWeb(url.toString(), cookie);
+    }
+
+    /** Web 端请求：浏览器 UA + douyin Referer */
+    private static String getWeb(String url, String cookie) throws Exception {
+        java.net.HttpURLConnection c =
+                (java.net.HttpURLConnection) new URL(url).openConnection();
+        c.setRequestMethod("GET");
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(12000);
+        c.setRequestProperty("User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                        + "(KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36");
+        c.setRequestProperty("Referer", "https://www.douyin.com/");
+        c.setRequestProperty("Accept", "application/json, text/plain, */*");
+        if (cookie != null && !cookie.trim().isEmpty()) {
+            c.setRequestProperty("Cookie", cookie);
+        }
+        int code = c.getResponseCode();
+        InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        if (in != null) {
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            in.close();
+        }
+        return new String(bo.toByteArray(), "UTF-8");
     }
 
     private static String profileSelfUser(String body) {
