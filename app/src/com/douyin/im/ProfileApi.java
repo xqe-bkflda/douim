@@ -143,9 +143,12 @@ public final class ProfileApi {
     // ----------------------------------------------------------- 归属地
 
     private static String profileQuery(boolean self) {
+        // _rticket 是文档实测脚本（probe_region.py）必带的毫秒时间戳。
+        // 之前漏了它，App 端 profile/other 直接回 200 + 空 body，归属地永远拿不到。
         return "aid=1128&app_name=aweme&version_code=300904&version_name=30.9.4"
                 + "&device_platform=android&os=android&channel=googleplay"
-                + "&device_type=Pixel7&os_version=14";
+                + "&device_type=Pixel7&os_version=14"
+                + "&_rticket=" + System.currentTimeMillis();
     }
 
     /**
@@ -173,9 +176,68 @@ public final class ProfileApi {
         public String raw = "";
     }
 
+    /** 归属地/资料缓存：写 SharedPreferences，按 uid 分 key。值与字段用 \u0001 分隔。 */
+    private static void savePeerCache(long uid, PeerInfo p) {
+        android.content.SharedPreferences sp = AppState.sp();
+        if (sp == null || uid <= 0) return;
+        String v = p.nickname + "\u0001" + p.uniqueId + "\u0001" + p.registerTime + "\u0001"
+                + p.region + "\u0001" + p.ipLocation + "\u0001" + p.ipLocationV2 + "\u0001"
+                + p.secUid + "\u0001" + p.avatar + "\u0001" + System.currentTimeMillis();
+        sp.edit().putString("peerCache_" + uid, v).apply();
+    }
+
+    /**
+     * 新鲜缓存直出：12 小时内已拿到过归属地就直接返回缓存，不再打接口。
+     * profile/other 限流很凶（8~10 次就空 body），属地又是注册地基本不变，
+     * 12 小时内反复开资料卡没必要每次都问服务端。
+     */
+    private static PeerInfo freshPeerCache(long uid) {
+        android.content.SharedPreferences sp = AppState.sp();
+        if (sp == null || uid <= 0) return null;
+        String v = sp.getString("peerCache_" + uid, "");
+        if (v == null || v.isEmpty()) return null;
+        String[] f = v.split("\u0001", -1);
+        if (f.length < 9) return null;                 // 老格式没时间戳，不当作可直出
+        long ts;
+        try { ts = Long.parseLong(f[8]); } catch (Throwable e) { return null; }
+        if (System.currentTimeMillis() - ts > 12L * 3600 * 1000) return null;
+        PeerInfo p = new PeerInfo();
+        loadPeerCache(uid, p);
+        if (p.ipLocation.isEmpty() && p.ipLocationV2.isEmpty() && p.region.isEmpty()) return null;
+        return p;
+    }
+
+    /** 被限流时用缓存兜底；只补空字段，不覆盖本次拿到的真值。 */
+    private static void loadPeerCache(long uid, PeerInfo out) {
+        android.content.SharedPreferences sp = AppState.sp();
+        if (sp == null || uid <= 0) return;
+        String v = sp.getString("peerCache_" + uid, "");
+        if (v == null || v.isEmpty()) return;
+        String[] f = v.split("\u0001", -1);
+        if (f.length < 8) return;
+        if (out.nickname.isEmpty()) out.nickname = f[0];
+        if (out.uniqueId.isEmpty()) out.uniqueId = f[1];
+        if (out.registerTime == 0) {
+            try { out.registerTime = Long.parseLong(f[2]); } catch (Throwable ignored) { }
+        }
+        if (out.region.isEmpty()) out.region = f[3];
+        if (out.ipLocation.isEmpty()) out.ipLocation = f[4];
+        if (out.ipLocationV2.isEmpty()) out.ipLocationV2 = f[5];
+        if (out.secUid.isEmpty()) out.secUid = f[6];
+        if (out.avatar.isEmpty()) out.avatar = f[7];
+    }
+
     public static PeerInfo peerInfo(long uid, String secUid, String cookie) {
         PeerInfo out = new PeerInfo();
         if (uid <= 0 && (secUid == null || secUid.isEmpty())) return out;
+
+        // ⓪ 12 小时内有缓存就直出，一次网络都不打，彻底避开限流
+        PeerInfo cached = freshPeerCache(uid);
+        if (cached != null) {
+            LogStore.add("属地: 新鲜缓存直出 uid=" + uid + " " + cached.ipLocation
+                    + "/" + cached.ipLocationV2 + "/" + cached.region);
+            return cached;
+        }
 
         // ① App 端 profile/other（README8 推荐，两级归属地都在这）
         StringBuilder url = new StringBuilder("https://api3-core-c.amemv.com/aweme/v1/user/profile/other/?")
@@ -188,11 +250,16 @@ public final class ProfileApi {
         }
         try {
             String body = get(url.toString(), cookie);
+            LogStore.add("属地: App端 uid=" + uid + " sec=" + (secUid == null ? "" : secUid.length())
+                    + " len=" + (body == null ? -1 : body.length())
+                    + " body=" + (body == null ? "null" : body.substring(0, Math.min(300, body.length()))));
             if (body != null && !body.isEmpty()) {
                 out.raw = body;
                 fillPeer(out, body, false);
             }
-        } catch (Throwable ignored) { }
+        } catch (Throwable e) {
+            LogStore.add("属地: App端异常 " + e);
+        }
 
         /*
          * ② App 端 profile/other 从 2026-12 起 HTTP 200 但 body 空（修头像时实测过），
@@ -203,11 +270,31 @@ public final class ProfileApi {
         if (out.ipLocation.isEmpty() && out.ipLocationV2.isEmpty() && out.region.isEmpty()) {
             try {
                 String web = getUserProfileWeb(uid, secUid, cookie);
+                LogStore.add("属地: Web端 uid=" + uid + " len=" + (web == null ? -1 : web.length())
+                        + " body=" + (web == null ? "null" : web.substring(0, Math.min(300, web.length()))));
                 if (web != null && !web.isEmpty()) {
                     fillPeer(out, web, true);
                     if (out.raw.isEmpty()) out.raw = web;
                 }
-            } catch (Throwable ignored) { }
+            } catch (Throwable e) {
+                LogStore.add("属地: Web端异常 " + e);
+            }
+        }
+        LogStore.add("属地: 结果 uid=" + uid + " ip=" + out.ipLocation + " v2=" + out.ipLocationV2
+                + " region=" + out.region);
+        /*
+         * 限流兜底：profile/other 约 8~10 次就 status_code 8 / 空 body。
+         * 第一次拿到「广东」后存下来，后面被限流返回空时读缓存，
+         * 界面就不会从「广东」翻回「（拿不到）」。归属地是注册地，基本不变。
+         */
+        if (!out.ipLocation.isEmpty() || !out.ipLocationV2.isEmpty() || !out.region.isEmpty()) {
+            savePeerCache(uid, out);
+        } else {
+            loadPeerCache(uid, out);
+            if (!out.ipLocation.isEmpty() || !out.ipLocationV2.isEmpty() || !out.region.isEmpty()) {
+                LogStore.add("属地: 限流→缓存兜底 uid=" + uid + " " + out.ipLocation + "/"
+                        + out.ipLocationV2 + "/" + out.region);
+            }
         }
         return out;
     }
