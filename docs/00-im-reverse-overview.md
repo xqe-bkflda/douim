@@ -1,6 +1,4 @@
-# ByteIM 逆向笔记
-
-base.apk，2026-11-12 构建，356MB / 57 dex。md5 `d738641622d786e3441b743fd811aa4e`，解包在 `/root/workspace/bx/dex`。baksmali 全解 classes3/15/36/46/47/50，其余按需。
+# 2026-11-12 构建
 
 ## token
 
@@ -74,13 +72,4 @@ GetUserConversationListRequestBody（X/1WJs）：
 0x08 with_cold   0x09 customed_con_type  0x0a push_status  0x0b member_param
 ```
 
-`with_cold=false` 只让 cold 会话不返回，列表变短，不是"精简字段"；精简在 `OptimizeConvListPullConfig`。增量另走 GetRecentConvAndMsg / GetCSBRecentConvAndMsg，比 get_by_user 省。`get_by_user` 增量靠 cursor，不带 content 靠 LoadMsgByIndexV2RangeHandler + RecentLinkRangeManager（core/internal/link/handler/）。
-
-## 文件
-
-| 文件 | 内容 |
-|---|---|
-| `codec.py` | i%9 混淆编解码 + 全 dex 扫描 |
-| `hook_im.js` | Frida：TokenManager / Keva / AllTenantPublishers / Request.Builder |
-| `bytelink_probe.py` | 打 `/bytelink/fetch/v1/` 与 `/im/reboot/misc/` |
-| `fieldmap.tsv` | Request / ConversationList / bytelink 三套字段号 |
+`with_cold=false` 只让 cold 会话不返回，列表变短，不是"精简字段"；精简在 `OptimizeConvListPullConfig`。增量另走 GetRecentConvAndMsg / GetCSBRecentConvAndMsg，比 get_by_user 省。`get_by_user` 增量靠 cursor，不带 content 靠 LoadMsgByIndexV2RangeHandler + RecentLinkRangeManager（core/internal/link/handler/）
