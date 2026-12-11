@@ -30,7 +30,7 @@ public final class ProfileApi {
 
     private static final String UA =
             "com.ss.android.ugc.aweme/300904 (Linux; U; Android 14; zh_CN; "
-                    + "Pixel 7; Build/UQ1A.240105.004)";
+                    + "Pixel 7; Build/UQ1A.240105.004; Cronet/TTNetVersion:1c8c5c4b 2024-01-01)";
 
     private static final String REF =
             "https://api.amemv.com/ucenter_web/app/aweme/personal_information_v2";
@@ -176,6 +176,8 @@ public final class ProfileApi {
     public static PeerInfo peerInfo(long uid, String secUid, String cookie) {
         PeerInfo out = new PeerInfo();
         if (uid <= 0 && (secUid == null || secUid.isEmpty())) return out;
+
+        // ① App 端 profile/other（README8 推荐，两级归属地都在这）
         StringBuilder url = new StringBuilder("https://api3-core-c.amemv.com/aweme/v1/user/profile/other/?")
                 .append(profileQuery(false));
         if (uid > 0) url.append("&user_id=").append(uid);
@@ -186,28 +188,67 @@ public final class ProfileApi {
         }
         try {
             String body = get(url.toString(), cookie);
-            out.raw = body == null ? "" : body;
-            if (out.raw.isEmpty()) return out;
-            out.nickname = str(out.raw, "nickname");
-            out.uniqueId = str(out.raw, "unique_id");
-            out.region = str(out.raw, "store_region");
-            out.ipLocation = str(out.raw, "ip_location");
-            /*
-             * README8：两级归属地不在同一层 ——
-             *   user.ip_location                = 省（老字段）
-             *   user.profile_info.ip_location_v2 = 省·市（新字段，二级）
-             * 先抠 profile_info 那一小段再取 ip_location_v2，否则同名 key 会串。
-             */
-            String pi = seg(out.raw, "profile_info");
-            if (!pi.isEmpty()) out.ipLocationV2 = str(pi, "ip_location_v2");
-            out.secUid = str(out.raw, "sec_uid");
-            out.avatar = avatarOf(out.raw);
-            String rt = num(out.raw, "register_time");
+            if (body != null && !body.isEmpty()) {
+                out.raw = body;
+                fillPeer(out, body, false);
+            }
+        } catch (Throwable ignored) { }
+
+        /*
+         * ② App 端 profile/other 从 2026-12 起 HTTP 200 但 body 空（修头像时实测过），
+         *    光靠它归属地一直是「（拿不到）」。修头像时在 ImClient 里加了 Web 兜底，
+         *    唯独资料卡这条漏了 —— 这里补上：归属地全空就退到 Web 端再打一次。
+         *    Web 端字段名一样，但 ip_location 的值带「IP属地：」前缀，见 cleanLoc。
+         */
+        if (out.ipLocation.isEmpty() && out.ipLocationV2.isEmpty() && out.region.isEmpty()) {
+            try {
+                String web = getUserProfileWeb(uid, secUid, cookie);
+                if (web != null && !web.isEmpty()) {
+                    fillPeer(out, web, true);
+                    if (out.raw.isEmpty()) out.raw = web;
+                }
+            } catch (Throwable ignored) { }
+        }
+        return out;
+    }
+
+    /** 把一条资料 JSON 填进 PeerInfo；已有值不覆盖（App 端优先于 Web 端）。 */
+    private static void fillPeer(PeerInfo out, String json, boolean web) {
+        String nick = str(json, "nickname");
+        if (nick.isEmpty()) nick = str(json, "nick_name");
+        if (!nick.isEmpty() && out.nickname.isEmpty()) out.nickname = nick;
+        if (out.uniqueId.isEmpty()) out.uniqueId = str(json, "unique_id");
+        String region = str(json, "store_region");
+        if (!region.isEmpty() && out.region.isEmpty()) out.region = region;
+        // App 端 ip_location 是纯地名；Web 端是「IP属地：广东」，统一去掉前缀
+        String loc = str(json, "ip_location");
+        if (!loc.isEmpty() && out.ipLocation.isEmpty()) out.ipLocation = cleanLoc(loc);
+        /*
+         * README8：两级不在同一层 —— user.ip_location 是省，
+         * user.profile_info.ip_location_v2 才是省·市。先切 profile_info 再取，避免串味。
+         */
+        String pi = seg(json, "profile_info");
+        if (!pi.isEmpty() && out.ipLocationV2.isEmpty()) {
+            out.ipLocationV2 = cleanLoc(str(pi, "ip_location_v2"));
+        }
+        if (out.secUid.isEmpty()) out.secUid = str(json, "sec_uid");
+        if (out.avatar.isEmpty()) out.avatar = avatarOf(json);
+        if (out.registerTime == 0) {
+            String rt = num(json, "register_time");
             if (!rt.isEmpty()) {
                 try { out.registerTime = Long.parseLong(rt); } catch (Throwable ignored) { }
             }
-        } catch (Throwable ignored) { }
-        return out;
+        }
+    }
+
+    /** 「IP属地：广东」/「IP属地:广东」→「广东」；本来就是纯地名则原样返回。 */
+    private static String cleanLoc(String s) {
+        if (s == null) return "";
+        s = s.trim();
+        int p = s.indexOf('：');
+        if (p < 0) p = s.indexOf(':');
+        if (p >= 0) s = s.substring(p + 1).trim();
+        return s;
     }
 
     /**
