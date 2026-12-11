@@ -50,11 +50,7 @@
 
 ## 安装
 
-```bash
-adb install douim-v3.5.26.apk
-```
-
-或直接把 APK 传到手机上点安装。要求 Android 5.0（API 21）以上。
+去 [Releases](https://github.com/xqe-bkflda/douim/releases) 下最新的 APK，传到手机点安装。Android 5.0+。
 
 ---
 
