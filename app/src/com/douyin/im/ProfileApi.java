@@ -233,11 +233,7 @@ public final class ProfileApi {
 
         // ⓪ 12 小时内有缓存就直出，一次网络都不打，彻底避开限流
         PeerInfo cached = freshPeerCache(uid);
-        if (cached != null) {
-            LogStore.add("属地: 新鲜缓存直出 uid=" + uid + " " + cached.ipLocation
-                    + "/" + cached.ipLocationV2 + "/" + cached.region);
-            return cached;
-        }
+        if (cached != null) return cached;
 
         // ① App 端 profile/other（README8 推荐，两级归属地都在这）
         StringBuilder url = new StringBuilder("https://api3-core-c.amemv.com/aweme/v1/user/profile/other/?")
@@ -250,16 +246,11 @@ public final class ProfileApi {
         }
         try {
             String body = get(url.toString(), cookie);
-            LogStore.add("属地: App端 uid=" + uid + " sec=" + (secUid == null ? "" : secUid.length())
-                    + " len=" + (body == null ? -1 : body.length())
-                    + " body=" + (body == null ? "null" : body.substring(0, Math.min(300, body.length()))));
             if (body != null && !body.isEmpty()) {
                 out.raw = body;
                 fillPeer(out, body, false);
             }
-        } catch (Throwable e) {
-            LogStore.add("属地: App端异常 " + e);
-        }
+        } catch (Throwable ignored) { }
 
         /*
          * ② App 端 profile/other 从 2026-12 起 HTTP 200 但 body 空（修头像时实测过），
@@ -270,18 +261,12 @@ public final class ProfileApi {
         if (out.ipLocation.isEmpty() && out.ipLocationV2.isEmpty() && out.region.isEmpty()) {
             try {
                 String web = getUserProfileWeb(uid, secUid, cookie);
-                LogStore.add("属地: Web端 uid=" + uid + " len=" + (web == null ? -1 : web.length())
-                        + " body=" + (web == null ? "null" : web.substring(0, Math.min(300, web.length()))));
                 if (web != null && !web.isEmpty()) {
                     fillPeer(out, web, true);
                     if (out.raw.isEmpty()) out.raw = web;
                 }
-            } catch (Throwable e) {
-                LogStore.add("属地: Web端异常 " + e);
-            }
+            } catch (Throwable ignored) { }
         }
-        LogStore.add("属地: 结果 uid=" + uid + " ip=" + out.ipLocation + " v2=" + out.ipLocationV2
-                + " region=" + out.region);
         /*
          * 限流兜底：profile/other 约 8~10 次就 status_code 8 / 空 body。
          * 第一次拿到「广东」后存下来，后面被限流返回空时读缓存，
@@ -291,10 +276,6 @@ public final class ProfileApi {
             savePeerCache(uid, out);
         } else {
             loadPeerCache(uid, out);
-            if (!out.ipLocation.isEmpty() || !out.ipLocationV2.isEmpty() || !out.region.isEmpty()) {
-                LogStore.add("属地: 限流→缓存兜底 uid=" + uid + " " + out.ipLocation + "/"
-                        + out.ipLocationV2 + "/" + out.region);
-            }
         }
         return out;
     }
