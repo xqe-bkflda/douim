@@ -7,10 +7,10 @@ package com.douyin.im;
 public final class BuildConfig {
 
     /** 显示用的版本号 */
-    public static final String VERSION = "douim-v3.5.28";
+    public static final String VERSION = "douim-v3.5.29";
 
     /** 内部递增版本号（每次发版 +1） */
-    public static final int CODE = 441;
+    public static final int CODE = 442;
 
     /** 作者 */
     public static final String AUTHOR = "github.com/xqe_bkflda";
