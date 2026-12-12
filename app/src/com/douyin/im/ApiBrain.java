@@ -357,34 +357,52 @@ public final class ApiBrain {
              * 抖音私信单条有长度上限，超了要么被静默截断要么整条拒收；
              * 800 token 的模型输出换算成中文可能上千字，先保住发得出去。
              */
-            if (answer.length() > 600) answer = answer.substring(0, 600);
+            /*
+             * 按 [fd] 切成多条逐条发。
+             *
+             * 分段开关关着时，就算模型不听话写了 [fd] 也并回一条 —— 双保险，
+             * 免得用户关了分段还看到一堆碎片消息刷屏。
+             */
+            List<String> parts = new ArrayList<String>();
+            if (AppState.fdSplit() && answer.contains("[fd]")) {
+                String[] seg = answer.split("\\[fd\\]");
+                for (String s : seg) {
+                    String t = s.trim();
+                    if (!t.isEmpty()) parts.add(t);
+                }
+            }
+            if (parts.isEmpty()) parts.add(answer.replace("[fd]", "").trim());
             /*
              * 蓝字开关在这里必须生效（设置页的「蓝字回复」和聊天页的「蓝字」
              * 任一开着都算 —— 用户 m00094 说的「开了蓝字不是蓝字」）。
-             *
-             * 以前这里写死 Cards.text()，外部 API 模式下不管怎么开，
-             * AI 发的字永远是白字。对齐 LocalApi / PageChats：开关开着就套
-             * aweType=700 的蓝字卡，richTextInfos 带 infoType=1，客户端渲染成蓝色。
              * con_id 用当前会话 id，不能空（空了服务端 checkCode=2 拒收）。
              */
             boolean blue = AppState.blueReply() || AppState.blueSelf();
-            String card = blue ? Cards.atCard(answer, "", cid) : Cards.text(answer);
-            ImClient.SendResult sr = c.sendMessage(cid, e.convType, e.shortId, card, 7, tk);
-            if (sr != null && !sr.ok && sr.checkCode == 2) {
-                ImClient.TicketResult tr2 = c.getTicket(cid, e.convType, e.shortId);
-                if (tr2 != null && tr2.ok) {
-                    sr = c.sendMessage(cid, e.convType, e.shortId, card, 7, tr2.ticket);
+            for (String part : parts) {
+                if (part.isEmpty()) continue;
+                String one = part.length() > 600 ? part.substring(0, 600) : part;
+                String card = blue ? Cards.atCard(one, "", cid) : Cards.text(one);
+                ImClient.SendResult sr = c.sendMessage(cid, e.convType, e.shortId, card, 7, tk);
+                if (sr != null && !sr.ok && sr.checkCode == 2) {
+                    ImClient.TicketResult tr2 = c.getTicket(cid, e.convType, e.shortId);
+                    if (tr2 != null && tr2.ok) {
+                        sr = c.sendMessage(cid, e.convType, e.shortId, card, 7, tr2.ticket);
+                    }
                 }
-            }
-            if (sr != null && sr.ok) {
-                Stats.onSent();
-                AppState.markBotChat(cid);
-                LogStore.add("TX: OK[msg_type=7,serverMsgId=" + sr.serverMsgId + "]:" + clip(answer, 400));
-            } else {
-                LogStore.add("TX: FAIL[" + (sr == null ? "null" : ("checkCode=" + sr.checkCode
-                        + " " + sr.checkMessage
-                        + " http=" + sr.httpStatus
-                        + " len=" + answer.length())) + "]");
+                if (sr != null && sr.ok) {
+                    Stats.onSent();
+                    AppState.markBotChat(cid);
+                    LogStore.add("TX: OK[msg_type=7,serverMsgId=" + sr.serverMsgId + "]:" + clip(one, 400));
+                } else {
+                    LogStore.add("TX: FAIL[" + (sr == null ? "null" : ("checkCode=" + sr.checkCode
+                            + " " + sr.checkMessage
+                            + " http=" + sr.httpStatus
+                            + " len=" + one.length())) + "]");
+                }
+                // 多条之间隔一下，别让抖音判刷屏
+                if (parts.size() > 1) {
+                    try { Thread.sleep(400L); } catch (Throwable ignored) { }
+                }
             }
         } catch (Throwable ex) {
             LogStore.add("AI: 回消息异常 " + ex);
@@ -423,6 +441,18 @@ public final class ApiBrain {
                 .append("· 不用「作为AI」「希望这能帮到你」这类腔调\n")
                 .append("· 直接回内容，不要复述对方的话\n")
                 .append("· 不要每次都反问，也别过度热情\n");
+        /*
+         * [fd] 分段规则必须跟着开关走，否则两种退化：
+         *   开分段却不告诉模型 → 它不会写 [fd]，倒是不会乱发；
+         *   关分段却不告诉模型 → 它照旧写 [fd]，App 这边又不认，用户看着像乱码。
+         */
+        if (AppState.fdSplit()) {
+            sb.append("· 想分成几条发时，每条前面加 [fd]，写成 [fd]第一句 换行 [fd]第二句；"
+                    + "不需要分段就别加，一条说完\n");
+        } else {
+            sb.append("· 不要使用 [fd]，也不要把回复拆成几条。一次只回一条，把想说的都写在这一条里，"
+                    + "尽量简短\n");
+        }
         return sb.toString();
     }
 
@@ -465,6 +495,18 @@ public final class ApiBrain {
             sb.append("对方说：\n");
         }
         sb.append(text).append("\n\n就这一句，用我的口吻回一条。");
+        /*
+         * 用户刚切过分段回复开关 —— 把这次切换作为一句系统指令塞进这一次对话，
+         * take 之后就清掉，不会在后续每条消息里重复。
+         */
+        String notice = AppState.takeFdSwitchNotice();
+        if ("off".equals(notice)) {
+            sb.append("\n\n[系统] 用户关闭了分段回复按钮，以后你不要使用 [fd]，"
+                    + "并且说话的内容尽量减少。");
+        } else if ("on".equals(notice)) {
+            sb.append("\n\n[系统] 用户打开了分段回复按钮，以后可以按规则使用 [fd] 分段发，"
+                    + "不需要分段时仍是一条说完。");
+        }
         return sb.toString();
     }
 
@@ -594,12 +636,10 @@ public final class ApiBrain {
             s = s.substring(1, s.length() - 1).trim();
         }
         /*
-         * 去掉 [fd] 分段记号。
-         *
-         * systemPrompt 里不教 [fd]（那条规则只给引擎用），
-         * 但模型见过几千次，偶尔会自己加。留着会原样发到对方屏幕上。
+         * [fd] 是分段标记，不能在这里删掉 —— send() 要靠它把一条回复切成多条发。
+         * 只把形如 [fd] 后面紧跟的空白收一下，保留标记本身。
          */
-        s = s.replace("[fd]", "").trim();
+        s = s.replace("[fd ]", "[fd]").trim();
         /*
          * 去掉每行开头的 markdown 引用符。
          *
