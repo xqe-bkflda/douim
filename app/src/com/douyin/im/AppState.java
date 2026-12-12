@@ -707,7 +707,19 @@ public final class AppState {
     }
 
     public static void setFdSplit(boolean v) {
-        if (sp != null) sp.edit().putBoolean("fdSplit", v).apply();
+        if (sp != null) {
+            sp.edit().putBoolean("fdSplit", v)
+                    // 用户下一次跟 AI 说话时把这次切换塞进提示词，只塞一次
+                    .putString("fdSwitchNotice", v ? "on" : "off").apply();
+        }
+    }
+
+    /** 取走「分段回复开关刚被切换」的一次性提示；读了就清，不会重复塞。 */
+    public static String takeFdSwitchNotice() {
+        if (sp == null) return null;
+        String v = sp.getString("fdSwitchNotice", null);
+        if (v != null) sp.edit().remove("fdSwitchNotice").apply();
+        return v;
     }
 
     /**
@@ -781,8 +793,8 @@ public final class AppState {
             rule = "需要分成几段说的时候，每段前面加 [fd]，写成 [fd]第一句 换行 [fd]第二句，"
                     + "会按顺序分成几条发出去。不需要分段就别加 [fd]，一条说完。";
         } else {
-            rule = "不要使用 [fd]，也不要把一条回复拆成好几条发。"
-                    + "一次只回一条消息，把想说的都写在这一条里。";
+            rule = "不要使用 [fd]，连 [fd] 这两个字都不要写，也不要把一条回复拆成好几条发。"
+                    + "一次只回一条消息，把想说的都写在这一条里，尽量简短。";
         }
         return sb.append("\n").append(rule).toString();
     }
