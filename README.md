@@ -2,23 +2,27 @@
 
 > 抖音私信的第三方 Android 客户端。接 DSH 或外部 API 做 AI 代聊，带防撤回、资料查询、卡片发包。
 >
-> **v3.5.26** · 纯 aapt2 + javac 构建，零第三方依赖
+> **v3.5.34** · 纯 aapt2 + javac 构建，零第三方依赖
 
 ---
 
 ## 界面
 
-| 仪表盘 | 聊天 |
+| 登录 | 仪表盘 |
 |---|---|
-| ![仪表盘](docs/screenshots/01-dashboard.jpg) | ![聊天](docs/screenshots/02-chat.jpg) |
+| ![登录](docs/screenshots/13-login.jpg) | ![仪表盘](docs/screenshots/01-dashboard.jpg) |
 
-| 发送 | 日志 |
+| 聊天 | 发送 |
 |---|---|
-| ![发送](docs/screenshots/03-send.jpg) | ![日志](docs/screenshots/04-log.jpg) |
+| ![聊天](docs/screenshots/02-chat.jpg) | ![发送](docs/screenshots/03-send.jpg) |
 
-| 设置 · 外部 API 模式 | 设置 · DSH 模式 |
+| 日志 | 设置 · 外部 API |
 |---|---|
-| ![设置-外部API](docs/screenshots/05-settings.jpg) | ![设置-DSH](docs/screenshots/05-settings-dsh.jpg) |
+| ![日志](docs/screenshots/04-log.jpg) | ![设置-外部API](docs/screenshots/05-settings.jpg) |
+
+| 设置 · DSH 模式 |
+|---|
+| ![设置-DSH](docs/screenshots/05-settings-dsh.jpg) |
 
 ---
 
