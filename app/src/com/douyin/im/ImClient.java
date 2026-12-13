@@ -1525,7 +1525,8 @@ public final class ImClient {
                                 cv.inboxType = (int) Pb.num(c, 9);
                                 Pb.F ci = Pb.first(c, 50);
                                 if (ci != null) {
-                                    cv.name = Pb.str(ci.msg(), 5);
+                                    String freshName = Pb.str(ci.msg(), 5);
+                                    if (!freshName.isEmpty()) cv.name = freshName;
                                     /*
                                      * 顺手把 create_time 也取出来（ConversationCoreInfo field 18）。
                                      * 以前只取了 name —— 于是「群创建时间」全是 0，
@@ -1575,6 +1576,16 @@ public final class ImClient {
                                 if (cv.lastTime == 0) cv.lastTime = lastTimeCache(cv.conversationId);
                                 Pb.F ui = Pb.first(c, 20);
                                 if (ui != null) cv.toUserId = Pb.num(ui.msg(), 1);
+                                /*
+                                 * 单聊：把这次解析到的名字存进持久化昵称表。
+                                 * 会话列表每次刷新都新建 Conv、name 从接口取；接口某次返回空，
+                                 * cv.name 就是空、列表退回 uid。存一份到 SP 后，displayName()
+                                 * 在 name 空时能读回来，名字就不会「明明看过又变回 uid」。
+                                 * 群聊有 groupName 兜底，不用存。
+                                 */
+                                if (cv.type != 2 && cv.toUserId != 0 && cv.name != null && !cv.name.isEmpty()) {
+                                    AppState.putName(String.valueOf(cv.toUserId), AppState.cleanName(cv.name));
+                                }
                                 // sec_uid 在 Participant 的 field 5，优先 user_info，其次 first_page_participants
                                 if (ui != null) cv.secUid = Pb.str(ui.msg(), 5);
                                 if (cv.secUid.isEmpty()) {
@@ -2089,7 +2100,10 @@ public final class ImClient {
         cv.type = (int) Pb.num(ci, 3);
         cv.ticket = Pb.str(ci, 4);
         Pb.F core = Pb.first(ci, 50);
-        if (core != null) cv.name = Pb.str(core.msg(), 5);
+        if (core != null) {
+            String freshName = Pb.str(core.msg(), 5);
+            if (!freshName.isEmpty()) cv.name = freshName;
+        }
         cv.toUserId = toUserId;
         return cv;
     }

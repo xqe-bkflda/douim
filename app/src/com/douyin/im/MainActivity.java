@@ -227,6 +227,7 @@ public class MainActivity extends android.app.Activity {
         }
     }
 
+
     /*
      * m07806-2：会话昵称 / 头像的缓存以前挂在聊天页（PageChats 可见才跑），
      * 用户停在别的页时新会话就一直是 uid、没有头像。这里加一个常驻 ticker，

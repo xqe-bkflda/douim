@@ -77,6 +77,9 @@ public class PageChats extends LinearLayout {
     private android.widget.RelativeLayout.LayoutParams bottomLp;
 
     private ImClient.Conv current;
+    /** 离开会话前会话列表滚到哪，返回时恢复，免得「出来自动划到底部」 */
+    private int convScrollOffset = -1;
+    private int convScrollTop = 0;
     private final List<ImClient.Msg> msgs = new ArrayList<ImClient.Msg>();
     private boolean loading;
     /** 上一次进入 loading 的时刻，用来给卡死的加载兜底 */
@@ -717,7 +720,10 @@ public class PageChats extends LinearLayout {
                             if (msgs.size() != before) {
                                 MSG_CACHE.put(cv.conversationId, new ArrayList<ImClient.Msg>(msgs));
                                 // 落盘一份：群哪天解散了，这些就是唯一能看的记录
-                                Archive.saveMsgs(cv.conversationId, msgs);
+                                final java.util.List<ImClient.Msg> toSave = new ArrayList<ImClient.Msg>(msgs);
+                                new Thread(new Runnable() { public void run() {
+                                    Archive.saveMsgs(cv.conversationId, toSave);
+                                } }).start();
                                 adapter.notifyDataSetChanged();
                                 /*
                                  * 只有「我本来就贴在底部」时才跟着滚。
@@ -844,6 +850,18 @@ public class PageChats extends LinearLayout {
     private void showConvs() {
         // 回到列表就不再「盯着」某个会话，省掉那一份探针
         try { KeepAliveService.focus("", 0, 0L); } catch (Throwable ignored) { }
+        /*
+         * 记住离开会话前滚到哪 —— 从消息页返回时恢复这个位置。
+         * 以前 showConvs() 什么都不记，列表回到顶部/底部取决于 notifyDataSetChanged
+         * 之后的默认行为，加上刷新线程还在往里塞消息，表现就是「出来自动划到最底部」。
+         */
+        if (current != null) {
+            try {
+                convScrollOffset = list.getFirstVisiblePosition();
+                View firstRow = list.getChildAt(0);
+                convScrollTop = firstRow == null ? 0 : firstRow.getTop() - list.getPaddingTop();
+            } catch (Throwable ignored) { }
+        }
         current = null;
         searchMode = false;
         backBtn.setVisibility(GONE);
@@ -861,6 +879,19 @@ public class PageChats extends LinearLayout {
         hintView.setText(AppState.convs.isEmpty()
                 ? "还没有会话，点右上角刷新" : "共 " + AppState.convs.size() + " 个会话");
         adapter.notifyDataSetChanged();
+        // 从消息页返回：恢复离开前的滚动位置，别自动划到底
+        if (convScrollOffset >= 0) {
+            final int pos = convScrollOffset;
+            final int top = convScrollTop;
+            list.post(new Runnable() {
+                public void run() {
+                    try {
+                        if (pos < filtered.size()) list.setSelectionFromTop(pos, top);
+                    } catch (Throwable ignored) { }
+                }
+            });
+            convScrollOffset = -1;
+        }
     }
 
     /** 按关键字过滤会话（昵称 / 群名 / uid / 抖音号都能搜到） */
@@ -1430,7 +1461,10 @@ public class PageChats extends LinearLayout {
                             merge(add);
                             detectOneSided();
                             MSG_CACHE.put(cv.conversationId, new ArrayList<ImClient.Msg>(msgs));
-                            Archive.saveMsgs(cv.conversationId, msgs);
+                            final java.util.List<ImClient.Msg> toSave = new ArrayList<ImClient.Msg>(msgs);
+                            new Thread(new Runnable() { public void run() {
+                                Archive.saveMsgs(cv.conversationId, toSave);
+                            } }).start();
                             adapter.notifyDataSetChanged();
                             loading = false;
                             /*
@@ -1506,20 +1540,41 @@ public class PageChats extends LinearLayout {
     }
 
     private void merge(List<ImClient.Msg> add) {
+        /*
+         * 去重以前是双重循环：每条新消息都把整个 msgs 扫一遍。
+         * msgs 攒到几千条时，拉一页 50 条就是几十万次比较，全在主线程跑，
+         * 会话越大越卡。改成先建一次 id 集合，之后每条 O(1) 判断。
+         */
+        java.util.HashMap<Long, ImClient.Msg> existing = new java.util.HashMap<Long, ImClient.Msg>();
+        for (ImClient.Msg x : msgs) {
+            if (x != null && x.serverMsgId != 0) existing.put(Long.valueOf(x.serverMsgId), x);
+        }
         for (ImClient.Msg m : add) {
-            boolean dup = false;
-            for (ImClient.Msg x : msgs) {
-                if (x.serverMsgId != 0 && x.serverMsgId == m.serverMsgId) { dup = true; break; }
+            if (m.serverMsgId != 0) {
+                ImClient.Msg old = existing.get(Long.valueOf(m.serverMsgId));
+                if (old != null) {
+                    /*
+                     * 同一条消息又拉到了 —— 不能像以前那样直接丢掉。
+                     * 撤回正是这种情况：服务端把 content 改成 {"recalled":true} 空壳
+                     * 重新下发，serverMsgId 不变。以前去重把这条新消息丢弃，msgs 里
+                     * 那条永远是原文的 content，revoked 判定不成立，气泡就不变绿。
+                     * 现在把新的 content/status 覆盖到旧对象上，撤回才看得见。
+                     * rawKeep 保留旧的原文——防撤回要靠它把内容顶回来。
+                     */
+                    if (m.content != null) old.content = m.content;
+                    old.status = m.status;
+                    if (m.rawKeep != null && !m.rawKeep.trim().isEmpty()) old.rawKeep = m.rawKeep;
+                    continue;
+                }
+                existing.put(Long.valueOf(m.serverMsgId), m);
             }
-            if (!dup) {
-                msgs.add(m);
-                /*
-                 * 用户 m02102 第 4 条：进过视线的图片 / 封面 / 表情包顺手存下来。
-                 * 放在 merge 里而不是列表滚动回调里 —— 消息一进内存就读，
-                 * 不用等用户真滑到那条，翻历史时更快。
-                 */
-                cacheMediaOf(m);
-            }
+            msgs.add(m);
+            /*
+             * 用户 m02102 第 4 条：进过视线的图片 / 封面 / 表情包顺手存下来。
+             * 放在 merge 里而不是列表滚动回调里 —— 消息一进内存就读，
+             * 不用等用户真滑到那条，翻历史时更快。
+             */
+            cacheMediaOf(m);
         }
         Collections.sort(msgs, new Comparator<ImClient.Msg>() {
             public int compare(ImClient.Msg a, ImClient.Msg b) {
@@ -1562,10 +1617,14 @@ public class PageChats extends LinearLayout {
         list.post(new Runnable() {
             public void run() {
                 try {
+                    /*
+                     * 直接跳到底，不做平滑滚动。
+                     *
+                     * 以前这里 setSelection 之后又 smoothScrollToPosition，
+                     * 几千条的会话平滑滚动要逐帧翻几千个位置，死占主线程十几秒，
+                     * 期间点什么都卡住、退出直接崩。瞬时定位没有这个问题。
+                     */
                     list.setSelection(last);
-                    if (list.getChildCount() > 0) {
-                        list.smoothScrollToPosition(last);
-                    }
                 } catch (Throwable ignored) { }
             }
         });
@@ -2167,7 +2226,24 @@ public class PageChats extends LinearLayout {
         public long getItemId(int p) { return p; }
 
         public View getView(int pos, View reuse, ViewGroup parent) {
-            return current == null ? convRow(pos) : msgRow(pos);
+            try {
+                return current == null ? convRow(pos) : msgRow(pos);
+            } catch (Throwable e) {
+                /*
+                 * 单条消息渲染抛异常不能拖垮整个会话 —— 以前这里没兜底，
+                 * 一条解析不了的坏消息就让 getView 抛出，Adapter 整个崩掉，
+                 * 用户看到的就是「点进任何一个会话都闪退」。
+                 * 兜成一行占位，其余消息照常显示，同时把堆栈写进日志。
+                 */
+                try { LogStore.add("消息渲染异常 pos=" + pos + " " + e); }
+                catch (Throwable ignored) { }
+                TextView bad = Ui.tv(host);
+                bad.setText("（这条消息暂时显示不了）");
+                bad.setTextColor(Palette.INK_FAINT);
+                bad.setTextSize(13);
+                bad.setPadding(Ui.dp(host, 12), Ui.dp(host, 8), Ui.dp(host, 12), Ui.dp(host, 8));
+                return bad;
+            }
         }
     };
 
@@ -2317,8 +2393,9 @@ public class PageChats extends LinearLayout {
          * 用户明确说过不要看到「Recall Content Hided」「这条是空的」。
          */
         String raw = m.content == null ? "" : m.content.trim();
-        boolean revoked = raw.contains("\"recalled\"") || raw.contains("recall_content")
-                || raw.contains("Recall Content Hided");
+        // 统一用 ImClient.isRecalled —— 以前这里只认三种空壳，服务端换成
+        // {"is_recall":true} / recall_msg 时就判不出来，气泡不会变绿。
+        boolean revoked = ImClient.isRecalled(raw);
         /*
          * 原文要**先抠文本再显示**。
          *
@@ -2755,6 +2832,15 @@ public class PageChats extends LinearLayout {
         if (cv.alias != null && !cv.alias.isEmpty()) return cv.alias;
         if (cv.type == 2 && cv.groupName != null && !cv.groupName.isEmpty()) return cv.groupName;
         if (cv.name != null && !cv.name.isEmpty()) return cv.name;
+        /*
+         * cv.name 被接口返回的空值洗掉时，退回持久化昵称表。
+         * 以前直接显示 uid —— 明明之前看到过名字，刷新一次就变回 uid，
+         * 就是因为会话刷新把 cv.name 覆盖成空、这里又没有兜底。
+         */
+        if (cv.toUserId != 0) {
+            String saved = AppState.nameOf(String.valueOf(cv.toUserId));
+            if (saved != null && !saved.isEmpty()) return saved;
+        }
         if (cv.toUserId != 0) return "uid " + cv.toUserId;
         return "#" + cv.shortId;
     }

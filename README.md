@@ -16,9 +16,9 @@
 |---|---|
 | ![发送](docs/screenshots/03-send.jpg) | ![日志](docs/screenshots/04-log.jpg) |
 
-| 设置 |
-|---|
-| ![设置](docs/screenshots/05-settings.jpg) |
+| 设置 · 外部 API 模式 | 设置 · DSH 模式 |
+|---|---|
+| ![设置-外部API](docs/screenshots/05-settings.jpg) | ![设置-DSH](docs/screenshots/05-settings-dsh.jpg) |
 
 ---
 
