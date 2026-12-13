@@ -40,6 +40,18 @@
 |---|---|
 | ![交换位置](docs/screenshots/06-change-view-map.jpg) | ![卡片JSON](docs/screenshots/07-change-view-json.jpg) |
 
+以图换图（原图）：
+
+![以图换图](docs/screenshots/08-origin-image.jpg)
+
+默契问答（问 / 答）：
+
+![默契问答](docs/screenshots/09-quiz-qa.jpg)
+
+仅看一次消息：
+
+![仅看一次](docs/screenshots/10-once-message.jpg)
+
 **资料查询** —— 加好友时间、对方注册时间、群创建时间、IP 归属地、头像 / 昵称 / 抖音号、在线状态、未读数。
 
 **发数据包** —— 文本 / 图片 / 表情 / 视频 / 直播 / 音乐 / 链接 / 商品 / Poi / 榜单 / 优惠券，支持引用回复、@ 人、原生媒体上传。
