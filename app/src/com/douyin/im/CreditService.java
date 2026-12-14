@@ -51,7 +51,24 @@ public final class CreditService {
         String[] ids = {"buddy", "trae", "shenduan", "magicrew"};
         double total = 0;
         for (String ch : ids) {
-            for (String acc : AppState.accountsOf(ch)) {
+            java.util.List<String> accs = AppState.accountsOf(ch);
+            // 账号池空但当前在用这个平台时，用 loginCred 兜底查一次 ——
+            // 老版本登录只写了 loginCred 没进池，不然积分永远是 0。
+            if (accs.isEmpty()) {
+                String cred = AppState.loginCred(ch);
+                if (cred != null && !cred.isEmpty()) {
+                    try {
+                        double bal = 0;
+                        if ("buddy".equals(ch)) bal = buddyCred(cred);
+                        else if ("magicrew".equals(ch)) bal = magicrewCred(cred);
+                        total += bal;
+                        LogStore.add("积分: " + ch + " 池空兜底 " + bal);
+                    } catch (Throwable e) {
+                        LogStore.add("积分: " + ch + " 兜底失败 " + e);
+                    }
+                }
+            }
+            for (String acc : accs) {
                 try {
                     double bal = 0;
                     if ("buddy".equals(ch)) bal = buddyAccount(acc);
@@ -64,7 +81,9 @@ public final class CreditService {
                         double cached = AppState.accountCredit(acc);
                         if (cached > 0) total += cached;
                     }
-                } catch (Throwable ignored) { }
+                } catch (Throwable e) {
+                    LogStore.add("积分: " + ch + " 读取异常 " + e);
+                }
             }
         }
         AppState.setTotalCredit(total);
@@ -75,11 +94,18 @@ public final class CreditService {
     // ------------------------------------------------------------ WorkBuddy 国内版
 
     private static double buddyAccount(String acc) {
-        String cred = AppState.accountCred(acc);
+        return buddyCred(AppState.accountCred(acc));
+    }
+
+    /** 按凭据直接查（账号池空时用 loginCred 兜底走这条）。 */
+    private static double buddyCred(String cred) {
         if (cred == null || cred.isEmpty()) return 0;
         // 先领今天的签到（每天一次），再查余额
         tryCheckin(cred);
-        return buddyBalance(cred);
+        double bal = buddyBalance(cred);
+        if (bal == 0) LogStore.add("积分: WorkBuddy 取到 0，cred长度=" + cred.length()
+                + " 含token=" + (cred.indexOf("accessToken") >= 0 || cred.indexOf("access_token") >= 0));
+        return bal;
     }
 
     private static void tryCheckin(String cred) {
@@ -125,7 +151,11 @@ public final class CreditService {
     // ------------------------------------------------------------ 超级麦吉
 
     private static double magicrewAccount(String acc) {
-        String cred = AppState.accountCred(acc);
+        return magicrewCred(AppState.accountCred(acc));
+    }
+
+    /** 按凭据直接查（账号池空时用 loginCred 兜底走这条）。 */
+    private static double magicrewCred(String cred) {
         if (cred == null || cred.isEmpty()) return 0;
         String jwt = cred.trim();
         String org = "";
