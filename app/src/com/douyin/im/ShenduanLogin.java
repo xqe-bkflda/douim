@@ -55,6 +55,29 @@ public final class ShenduanLogin {
         void onDone(boolean ok, String value, String reason);
     }
 
+    /** 从 WebView 的 CookieManager 抓 uaa-token（HttpOnly，页面 JS 读不到）。 */
+    private String grabUaaToken() {
+        String[] urls = {
+                SSO,
+                "https://chat.intern-ai.org.cn",
+                "https://www.intern-ai.org.cn",
+                SSO + GW
+        };
+        for (String u : urls) {
+            try {
+                String c = android.webkit.CookieManager.getInstance().getCookie(u);
+                if (c == null) continue;
+                java.util.regex.Matcher m = java.util.regex.Pattern
+                        .compile("(?:^|;\\s*)uaa-token=([^;]+)").matcher(c);
+                if (m.find()) {
+                    String v = m.group(1).trim();
+                    if (!v.isEmpty()) return v;
+                }
+            } catch (Throwable ignored) { }
+        }
+        return "";
+    }
+
     public boolean isOpen() {
         return overlay != null && overlay.getParent() != null && !done;
     }
@@ -161,9 +184,20 @@ public final class ShenduanLogin {
                 if (done || t == null) return;
                 if (t.startsWith("SDOK:")) {
                     done = true;
-                    String cookie = android.net.Uri.decode(t.substring(5));
+                    String payload = android.net.Uri.decode(t.substring(5));
+                    /*
+                     * byPhone 的 token 不在响应 JSON 里 —— 服务端用 Set-Cookie
+                     * 下发 HttpOnly 的 uaa-token，页面 JS 读不到。
+                     * 所以登录凭据要在这里从 WebView 的 CookieManager 里补上，
+                     * 不然后面 ensureApiKey / webChat 都会报「凭据里没有 uaa-token」。
+                     */
+                    String realCookie = grabUaaToken();
+                    String cred = payload;
+                    if (!realCookie.isEmpty() && cred.indexOf("uaa-token=") < 0) {
+                        cred = cred + "; uaa-token=" + realCookie;
+                    }
                     dismiss();
-                    if (cb != null) cb.onDone(true, cookie, null);
+                    if (cb != null) cb.onDone(true, cred, null);
                 } else if (t.startsWith("SDFAIL:")) {
                     // 失败留着页面，让用户重试
                 }
