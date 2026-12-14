@@ -1071,7 +1071,7 @@ public final class ApiClient {
     private static String uuid5(String convKey, String suffix) {
         try {
             byte[] d = java.security.MessageDigest.getInstance("SHA-256")
-                    .update(("conversation:" + suffix + ":" + convKey).getBytes("UTF-8")).digest();
+                    .digest(("conversation:" + suffix + ":" + convKey).getBytes("UTF-8"));
             StringBuilder sb = new StringBuilder(36);
             for (int i = 0; i < 16; i++) {
                 if (i == 4 || i == 6 || i == 8 || i == 10) sb.append('-');
