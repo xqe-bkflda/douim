@@ -135,9 +135,12 @@ public final class CreditService {
                 + "\"PackageEndTimeRangeEnd\":\"2126-01-01 00:00:00\"}";
         String res = post("https://www.codebuddy.cn/v2/billing/meter/get-user-resource",
                 body, cred, true);
-        if (res == null) return 0;
+        if (res == null) { LogStore.add("积分: WB余额 无响应"); return 0; }
+        // 把原始响应打出来 —— 到底是 401 / 业务错误码 / 空 Accounts，一眼可见
+        LogStore.add("积分: WB余额原始 " + clip(res, 300));
         double total = 0;
         java.util.List<String> rows = objects(res, "Accounts");
+        if (rows.isEmpty()) LogStore.add("积分: WB余额 没解析到 Accounts 数组");
         for (String row : rows) {
             int type = (int) num(row, "CapacityType");
             boolean periodic = type == 2 || type == 4;
@@ -265,6 +268,15 @@ public final class CreditService {
                 c.setRequestProperty("User-Agent", "WorkBuddy/5.5.2");
                 if (!uid.isEmpty()) c.setRequestProperty("X-User-Id", uid);
                 if (!domain.isEmpty()) c.setRequestProperty("X-Domain", domain);
+                // xdpool 的 billingHeaders 会带这两个头；企业版账号缺了它们，
+                // get-user-resource 直接给空 Accounts → 积分恒 0。
+                // 登录时凭据里存的是 enterprise_id（LoginFlows），两种写法都读。
+                String ent = str(cred, "enterprise_id");
+                if (ent.isEmpty()) ent = str(cred, "enterpriseId");
+                if (!ent.isEmpty()) {
+                    c.setRequestProperty("X-Enterprise-Id", ent);
+                    c.setRequestProperty("X-Tenant-Id", ent);
+                }
             } else {
                 java.util.Map<String, String> hs = objectMap(cred);
                 for (java.util.Map.Entry<String, String> e : hs.entrySet())
@@ -286,6 +298,8 @@ public final class CreditService {
             in.close();
             return new String(bo.toByteArray(), "UTF-8");
         } catch (Throwable e) {
+            LogStore.add("积分: 请求失败 " + url.substring(Math.max(0, url.lastIndexOf('/') + 1))
+                    + " " + e);
             return null;
         } finally {
             if (c != null) try { c.disconnect(); } catch (Throwable ignored) { }
