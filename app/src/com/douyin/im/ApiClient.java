@@ -276,7 +276,9 @@ public final class ApiClient {
                     out.text = r.stream ? extractStream(text) : extract(text, wire);
                 }
                 out.ok = !out.text.isEmpty();
-                if (!out.ok) out.error = "回了空内容";
+                // 带上原始响应片段：网关业务码（如 WorkBuddy 11128）藏在 JSON 里，
+                // 只报"回了空内容"会把真实原因吞掉，没法排查。
+                if (!out.ok) out.error = "回了空内容：" + brief(text);
             } else {
                 text = readAll(c.getErrorStream());
                 out.error = "HTTP " + out.http + " " + brief(text);
@@ -1043,6 +1045,42 @@ public final class ApiClient {
         c.setRequestProperty("X-IDE-Name", "WorkBuddy");
         c.setRequestProperty("X-IDE-Type", "WorkBuddy");
         c.setRequestProperty("X-IDE-Version", "5.5.6");
+        /*
+         * 会话身份三件套 —— 缺任一，网关回业务码 11128（request illegal /
+         * conversation id missing），xdpool 实测过：删一条就 400，三条齐就 200。
+         * 值不校验签名，只要存在且一致，所以用随机 UUID 即可。
+         * 同一会话要稳定，不能每轮换新的（每轮换 = 每轮都是新会话）。
+         * 这里用 uid + domain 派生一个稳定的 conversation key，再拼三个头。
+         */
+        String convKey = (uid.isEmpty() ? token : uid) + "|" + domain;
+        String cid = uuid5(convKey, "id");
+        String rid = uuid5(convKey, "request");
+        String mid = uuid5(convKey, "message");
+        c.setRequestProperty("X-Conversation-ID", cid);
+        c.setRequestProperty("X-Conversation-Request-ID", rid);
+        c.setRequestProperty("X-Conversation-Message-ID", mid);
+        c.setRequestProperty("acp-connection-id", uuid5(convKey, "acp"));
+        c.setRequestProperty("X-Request-ID", java.util.UUID.randomUUID().toString());
+        c.setRequestProperty("X-Agent-Intent", "craft");
+        c.setRequestProperty("X-Agent-Purpose", "conversation");
+        c.setRequestProperty("X-Private-Data", "true");
+        c.setRequestProperty("x-codebuddy-request", "1");
+    }
+
+    /** 稳定 UUID：同一 convKey + suffix 每次都得到同一个值（网关把三件套当一个会话）。 */
+    private static String uuid5(String convKey, String suffix) {
+        try {
+            byte[] d = java.security.MessageDigest.getInstance("SHA-256")
+                    .update(("conversation:" + suffix + ":" + convKey).getBytes("UTF-8")).digest();
+            StringBuilder sb = new StringBuilder(36);
+            for (int i = 0; i < 16; i++) {
+                if (i == 4 || i == 6 || i == 8 || i == 10) sb.append('-');
+                sb.append(String.format("%02x", d[i]));
+            }
+            return sb.toString();
+        } catch (Throwable e) {
+            return java.util.UUID.randomUUID().toString();
+        }
     }
 
     /**
