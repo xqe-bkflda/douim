@@ -61,6 +61,7 @@ public final class CreditService {
                         double bal = 0;
                         if ("buddy".equals(ch)) bal = buddyCred(cred);
                         else if ("magicrew".equals(ch)) bal = magicrewCred(cred);
+                        else if ("shenduan".equals(ch)) bal = shenduanBalance(cred);
                         total += bal;
                         LogStore.add("积分: " + ch + " 池空兜底 " + bal);
                     } catch (Throwable e) {
@@ -73,6 +74,7 @@ public final class CreditService {
                     double bal = 0;
                     if ("buddy".equals(ch)) bal = buddyAccount(acc);
                     else if ("magicrew".equals(ch)) bal = magicrewAccount(acc);
+                    else if ("shenduan".equals(ch)) bal = shenduanBalance(AppState.accountCred(acc));
                     if (bal > 0) {
                         AppState.setAccountCredit(acc, bal);
                         total += bal;
@@ -149,6 +151,86 @@ public final class CreditService {
             total += remain;
         }
         return total;
+    }
+
+    // ------------------------------------------------------------ 书生·端砚
+    /**
+     * 端砚积分：GET /api/tokenplan/v1/credits/balance，
+     * 用登录态 uaa-token 做 Bearer，取 usage_windows 里各窗口的 remaining_credits 之和。
+     * 和 xdpool 的 shenduan-quota.ts 同一个口径。只有 API Key 没登录态就读不到。
+     */
+    private static double shenduanBalance(String cred) {
+        if (cred == null || cred.isEmpty()) return 0;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?:^|;\\s*)uaa-token=([^;]+)").matcher(cred);
+        if (!m.find()) { LogStore.add("积分: 端砚无 uaa-token，读不到积分"); return 0; }
+        String token = m.group(1).trim();
+        String url = "https://discovery.intern-ai.org.cn/api/tokenplan/v1/credits/balance";
+        java.net.HttpURLConnection c = null;
+        try {
+            c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            c.setRequestMethod("GET");
+            c.setConnectTimeout(12000);
+            c.setReadTimeout(12000);
+            c.setRequestProperty("Authorization", "Bearer " + token);
+            c.setRequestProperty("Accept", "application/json");
+            int code = c.getResponseCode();
+            java.io.InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            if (in == null) return 0;
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            in.close();
+            String body = new String(bo.toByteArray(), "UTF-8");
+            LogStore.add("积分: 端砚余额原始 " + clip(body, 300));
+            double total = 0;
+            // usage_windows 是对象：{"5h":{...},"7d":{...}}，不是数组。
+            // 按 xdpool shenduan-quota.ts 的口径只算 enabled:true 的 remaining_credits。
+            String[] winKeys = {"5h", "7d"};
+            for (String wk : winKeys) {
+                String obj = subObject(body, wk);
+                if (obj == null) continue;
+                if (!rawTrue(obj, "enabled")) continue;
+                total += num(obj, "remaining_credits");
+            }
+            return total;
+        } catch (Throwable e) {
+            LogStore.add("积分: 端砚余额失败 " + e);
+            return 0;
+        } finally {
+            if (c != null) try { c.disconnect(); } catch (Throwable ignored) { }
+        }
+    }
+
+    /** 取 JSON 里 "key":{...} 那个对象的原文（只处理一层嵌套）。 */
+    private static String subObject(String json, String key) {
+        if (json == null) return null;
+        String needle = "\"" + key + "\"";
+        int i = json.indexOf(needle);
+        if (i < 0) return null;
+        int b = json.indexOf('{', i + needle.length());
+        if (b < 0) return null;
+        int depth = 0;
+        for (int k = b; k < json.length(); k++) {
+            char ch = json.charAt(k);
+            if (ch == '{') depth++;
+            else if (ch == '}') { depth--; if (depth == 0) return json.substring(b, k + 1); }
+        }
+        return null;
+    }
+
+    /** 读原始 JSON 布尔（true/false 不带引号），str() 只认带引号的字符串。 */
+    private static boolean rawTrue(String json, String key) {
+        if (json == null) return false;
+        String needle = "\"" + key + "\"";
+        int i = json.indexOf(needle);
+        if (i < 0) return false;
+        int c = json.indexOf(':', i + needle.length());
+        if (c < 0) return false;
+        int j = c + 1;
+        while (j < json.length() && Character.isWhitespace(json.charAt(j))) j++;
+        return json.regionMatches(true, j, "true", 0, 4);
     }
 
     // ------------------------------------------------------------ 超级麦吉
