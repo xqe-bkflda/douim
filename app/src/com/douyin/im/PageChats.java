@@ -1340,9 +1340,12 @@ public class PageChats extends LinearLayout {
                 resolveMemberNames();
                 if (saved.isEmpty()) {
                     hintView.setText("这个会话在本地没有存档消息");
-                } else {
+                } else if (cv.type == 2) {
                     hintView.setText("群已解散 · 本地存档 " + saved.size()
                             + " 条 · 只读（解散前的记录）");
+                } else {
+                    hintView.setText("会话已不在列表 · 本地存档 " + saved.size()
+                            + " 条 · 只读");
                 }
             }
         });

@@ -434,8 +434,16 @@ public final class Archive {
             if (!hasMsgs(g.conversationId)) continue;
             g.archived = true;
             if (g.name == null || g.name.trim().isEmpty()) {
-                g.name = g.groupName != null && !g.groupName.isEmpty()
-                        ? g.groupName : "（已解散的群）";
+                if (g.type == 2) {
+                    g.name = g.groupName != null && !g.groupName.isEmpty()
+                            ? g.groupName : "（已解散的群）";
+                } else {
+                    // 单聊不该套「已解散的群」。这次会话列表没返回，不等于不是好友，
+                    // 只是本地有存档。昵称走昵称表兜底，displayName 还能再兜 uid。
+                    String savedName = g.toUserId > 0
+                            ? AppState.nameOf(String.valueOf(g.toUserId)) : "";
+                    g.name = savedName == null ? "" : savedName;
+                }
             }
             out.add(g);
             ids.add(g.conversationId);
