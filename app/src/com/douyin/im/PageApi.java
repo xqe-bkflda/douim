@@ -530,7 +530,14 @@ final class PageApi {
                         authFlow = null;
                         if ("done".equals(step)) {
                             final String accId = AppState.newAccount(ch.id);
-                            AppState.setAccountCred(accId, value);
+                            // 端砚：登录只给 uaa-token（体验版 1 个模型），科研那 11 个要 sk-。
+                            // xdpool 在登录这一步就自动建 key，这里补上，把 sk- 拼进凭据。
+                            String finalCred = value;
+                            if ("shenduan".equals(ch.id)) {
+                                String sk = ShenduanApi.ensureApiKey(value);
+                                if (!sk.isEmpty()) finalCred = value + "; douim_sk=" + sk;
+                            }
+                            AppState.setAccountCred(accId, finalCred);
                             AppState.setAccountAt(accId, System.currentTimeMillis());
                             AppState.setAccountName(accId, accountLabel(value));
                             AppState.setActiveAccount(accId);
@@ -1039,6 +1046,7 @@ final class PageApi {
         if (m.isEmpty()) { toast("先选或填一个模型"); return; }
         final String model = m;
         toast("正在问一句试试…");
+        final long t0 = System.currentTimeMillis();
         new Thread(new Runnable() {
             public void run() {
                 ApiClient.Req r = new ApiClient.Req();
@@ -1056,7 +1064,20 @@ final class PageApi {
                 r.maxTokens = 24;
                 r.temperature = 0;
                 r.timeoutMs = 45000;
-                final ApiClient.Res res = ApiClient.chat(r);
+                // 端砚的网页/科研两条路都不是标准 OpenAI，通用 ApiClient 只会 404。
+                // ApiBrain 发消息时特判了，测试按钮漏了 —— 补上。
+                final ApiClient.Res res;
+                if ("shenduan".equals(ch.id)) {
+                    ShenduanApi.Result sr = ShenduanApi.chat(r.loginCred, model, "", r.user);
+                    ApiClient.Res wrap = new ApiClient.Res();
+                    wrap.ok = sr.ok;
+                    wrap.text = sr.text;
+                    wrap.error = sr.error;
+                    wrap.ms = System.currentTimeMillis() - t0;
+                    res = wrap;
+                } else {
+                    res = ApiClient.chat(r);
+                }
                 ui.post(new Runnable() {
                     public void run() {
                         if (res.ok) {
