@@ -586,19 +586,11 @@ public final class ApiBrain {
 
     /** 聊天地址去掉最后一段，得到 base（ApiClient 会自己拼 /chat/completions 之类） */
     private static String baseOf(String chatUrl) {
-        if (chatUrl == null) return "";
-        String u = chatUrl.trim();
-        int q = u.indexOf('?');
-        if (q >= 0) u = u.substring(0, q);
-        int i = u.lastIndexOf('/');
-        if (i <= 8) return u;
-        String tail = u.substring(i + 1);
-        // 只有最后一段是 chat/completions 这类才切；否则整串就是一个 base
-        if (tail.indexOf("chat") >= 0 || tail.indexOf("completions") >= 0
-                || tail.indexOf("messages") >= 0 || tail.indexOf("responses") >= 0) {
-            return u.substring(0, i);
-        }
-        return u;
+        // 直接复用 ApiClient.baseOf —— 那份实现按「整段后缀」剥（/v2/chat/completions
+        // → /v2），这里旧版只剥最后一段 completions，留下 /v2/chat，chat() 再拼
+        // /chat/completions 就成了 /v2/chat/chat/completions → 404 Route Not Found。
+        // 两套 baseOf 已经分叉过一次，别再各写各的。
+        return ApiClient.baseOf(chatUrl);
     }
 
     // ================================================================ 小件
