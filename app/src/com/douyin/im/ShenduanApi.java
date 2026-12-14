@@ -69,6 +69,36 @@ public final class ShenduanApi {
         return m.find() ? m.group(1) : "";
     }
 
+    /**
+     * 登录后自动建一个科研模型 sk- Key（xdpool 在登录那一步就做这件事）。
+     *
+     * 为什么必须做：网页登录只给 uaa-token，它只能调体验版 intern-s2；
+     * 科研那 11 个模型要 sk-。凭据里没 sk-，用户选了 deepseek-v4.1-flash 也
+     * 只会走体验版，或者干脆 404。
+     *
+     * 两个坑（xdpool 试出来的）：
+     *   1. 建 key 必须带 Idempotency-Key（UUID），否则回 -15100；
+     *   2. 完整 sk- 只在创建响应里给一次，列表只有掩码 —— 所以每次登录直接建新的。
+     * 额度按账号算不按 key 算，多建不额外花钱。
+     */
+    public static String ensureApiKey(String cookie) {
+        String token = tokenOf(cookie);
+        if (token.isEmpty()) return "";
+        Map<String, String> h = new LinkedHashMap<String, String>();
+        h.put("Authorization", "Bearer " + token);
+        h.put("User-Agent", UA);
+        h.put("Content-Type", "application/json");
+        h.put("Accept", "application/json");
+        h.put("Idempotency-Key", java.util.UUID.randomUUID().toString());
+        String name = "douim-" + new java.text.SimpleDateFormat("yyyyMMdd",
+                java.util.Locale.US).format(new java.util.Date());
+        Resp r = http("POST", TOKENPLAN + "/keys", "{\"name\":\"" + name + "\"}", h, 25000);
+        String sk = str(r.body, "key");
+        if (sk.startsWith("sk-")) return sk;
+        LogStore.add("端砚: 自动建科研 key 失败 HTTP " + r.code + " " + brief(r.body));
+        return "";
+    }
+
     // ================================================================ 模型列表
 
     /**
