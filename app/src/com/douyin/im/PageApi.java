@@ -207,7 +207,7 @@ final class PageApi {
          * 只保留四个平台：WorkBuddy 国内版 / TRAE / 书生·端砚 / 超级麦吉。
          * API 页已删，这块挪到代聊页的后端展开面板里，其余平台不再出现。
          */
-        String[] keep = {"buddy", "trae", "shenduan", "magicrew"};
+        String[] keep = {"douyin_search", "buddy", "trae", "shenduan", "magicrew"};
         int shown = 0;
         for (String id : keep) {
             LoginChannels.Channel ch = LoginChannels.byId(id);
@@ -229,6 +229,43 @@ final class PageApi {
      *     账号 #2  · 刚刚             选用 · 删
      */
     private View loginRow(final LoginChannels.Channel ch) {
+        // 抖音AI搜索：免登录直连，没有账号体系，给一个「选用」按钮即可。
+        if ("douyin_search".equals(ch.id)) {
+            LinearLayout box = new LinearLayout(ctx);
+            box.setOrientation(LinearLayout.HORIZONTAL);
+            box.setGravity(Gravity.CENTER_VERTICAL);
+            box.setPadding(Ui.dp(ctx, 14), Ui.dp(ctx, 10), Ui.dp(ctx, 12), Ui.dp(ctx, 10));
+            LinearLayout col = new LinearLayout(ctx);
+            col.setOrientation(LinearLayout.VERTICAL);
+            TextView n = Ui.tv(ctx);
+            n.setText(ch.name); n.setTextSize(14); Ui.font(n); n.setTextColor(Palette.INK);
+            col.addView(n);
+            TextView d = Ui.tv(ctx);
+            final boolean on = "douyin_search".equals(AppState.loginChannel());
+            d.setText("抖音 · 免登录直连 · " + (on ? "使用中" : "开箱即用"));
+            d.setTextSize(10); d.setTextColor(on ? Palette.OK : Palette.INK_FAINT);
+            d.setPadding(0, Ui.dp(ctx, 2), 0, 0);
+            col.addView(d);
+            box.addView(col, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            TextView pick = Ui.tv(ctx);
+            pick.setText(on ? "使用中" : "选用");
+            pick.setTextSize(11); Ui.bold(pick); pick.setTextColor(Palette.ON_PRIMARY);
+            pick.setBackground(Glass.drawable(ctx, Glass.PILL_PRIMARY, false, pick));
+            pick.setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 6), Ui.dp(ctx, 12), Ui.dp(ctx, 6));
+            pick.setClickable(true);
+            pick.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    AppState.setLoginChannel("douyin_search");
+                    LogStore.add("API: 切到抖音AI搜索（免登录直连）");
+                    toast("已切到抖音AI搜索 · 免登录");
+                    buildList();
+                }
+            });
+            box.addView(pick);
+            return box;
+        }
+
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
 

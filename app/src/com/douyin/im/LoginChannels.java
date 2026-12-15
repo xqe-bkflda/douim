@@ -115,6 +115,17 @@ public final class LoginChannels {
         if (cache != null) return cache;
         List<Channel> out = new ArrayList<Channel>();
 
+        // ---------------------------------------------------------- 抖音 AI 搜索（免登录，默认）
+        /*
+         * 直连 so.douyin.com 的 AI 搜索 SSE，免登录/免签名/免 Cookie。
+         * 移植自 xqe-bkflda/douyin-ai-search-proxy，Java 侧直接 GET，不开后端。
+         */
+        Channel dysearch = c("douyin_search", "抖音AI搜索", "抖音", KIND_BROWSER);
+        dysearch.note = "免登录，直连抖音AI搜索。开箱即用";
+        dysearch.wire = "douyin-search";
+        dysearch.chatUrl = "https://so.douyin.com/aweme/v2/search/ai/stream/";
+        out.add(dysearch);
+
         // ---------------------------------------------------------- 腾讯 WorkBuddy（两版）
         /*
          * WorkBuddy 是腾讯的，走自己那套网页登录。

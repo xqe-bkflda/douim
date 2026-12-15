@@ -121,6 +121,14 @@ public final class ApiClient {
         Res out = new Res();
         long t0 = System.currentTimeMillis();
         HttpURLConnection c = null;
+        /*
+         * 抖音 AI 搜索：直连 so.douyin.com 的 SSE 接口，不开后端。
+         * 上游免登录/免签名/免 Cookie，access-control-allow-origin:*。
+         * 拆包逻辑照 douyin-ai-search-proxy/app.py 移植。
+         */
+        if ("douyin-search".equals(r.wire) || "douyin_search".equals(r.loginId)) {
+            return douyinSearch(r, t0);
+        }
         try {
             /*
              * 超级麦吉（magicrew）不走 HTTP chat/completions —— 那个端点 401。
@@ -290,6 +298,84 @@ public final class ApiClient {
             if (c != null) try { c.disconnect(); } catch (Throwable ignored) { }
         }
         return out;
+    }
+
+    /**
+     * 抖音 AI 搜索直连 —— 移植自 douyin-ai-search-proxy/app.py。
+     * 上游 so.douyin.com/aweme/v2/search/ai/stream/ 免登录、免签名、免 Cookie，
+     * 返回 SSE，正文在每帧 data[].display.display.generation_spans[].text.content。
+     * 不开任何后端，App 直接 GET。
+     */
+    private static Res douyinSearch(Req r, long t0) {
+        Res out = new Res();
+        HttpURLConnection c = null;
+        try {
+            StringBuilder kw = new StringBuilder();
+            // 人设放最前，尽量让它按人设的口吻答；正文后面带上下文+对方这句
+            if (r.system != null && !r.system.trim().isEmpty()) {
+                kw.append(r.system.trim()).append("\n\n");
+            }
+            kw.append(r.user == null ? "" : r.user.trim());
+            String keyword = kw.toString();
+            String ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                    + "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+            String url = "https://so.douyin.com/aweme/v2/search/ai/stream/"
+                    + "?keyword=" + java.net.URLEncoder.encode(keyword, "UTF-8")
+                    + "&aid=581610&version_code=32.1.0&ai_page_type=ai_chat"
+                    + "&search_channel=aweme_ai_chat&search_source=ai_default_search_keyword"
+                    + "&count=5&cursor=0&offset=0&token=search&device_id=7712821478274369087"
+                    + "&need_integration_card=1&enable_ai_tab_new_framework=1"
+                    + "&pc_ai_search_enable_rich_media=1&enable_multiple_chat_msite=1";
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setRequestMethod("GET");
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(Math.max(20000, r.timeoutMs));
+            c.setRequestProperty("User-Agent", ua);
+            c.setRequestProperty("Referer", "https://so.douyin.com/s?keyword="
+                    + java.net.URLEncoder.encode(keyword, "UTF-8") + "&pd=ai_search");
+            c.setRequestProperty("Accept", "text/event-stream,*/*");
+            out.http = c.getResponseCode();
+            String body = readAll(out.http >= 200 && out.http < 300
+                    ? c.getInputStream() : c.getErrorStream());
+            if (out.http < 200 || out.http >= 300) {
+                out.error = "HTTP " + out.http + " " + brief(body);
+                return out;
+            }
+            out.text = parseDouyinSse(body);
+            out.ok = !out.text.isEmpty();
+            if (!out.ok) out.error = "回了空内容：" + brief(body);
+        } catch (Throwable e) {
+            out.error = String.valueOf(e);
+        } finally {
+            out.ms = System.currentTimeMillis() - t0;
+            if (c != null) try { c.disconnect(); } catch (Throwable ignored) { }
+        }
+        return out;
+    }
+
+    /** 拼抖音 AI 搜索 SSE 各帧 generation_spans 的正文 */
+    private static String parseDouyinSse(String s) {
+        if (s == null || s.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        String[] frames = s.split("\n\n");
+        for (String frame : frames) {
+            int d = frame.indexOf("data:");
+            if (d < 0) continue;
+            String payload = frame.substring(d + 5).trim();
+            if (payload.isEmpty() || payload.charAt(0) != '{') continue;
+            int g = payload.indexOf("\"generation_spans\"");
+            if (g < 0) continue;
+            // 从 generation_spans 起，找里面每一段 "content":"..."
+            int from = g;
+            while (true) {
+                int ci = payload.indexOf("\"content\"", from);
+                if (ci < 0) break;
+                String t = jsonStr(payload, ci);
+                if (t != null && !t.isEmpty()) sb.append(t);
+                from = ci + 9;
+            }
+        }
+        return sb.toString();
     }
 
     /** 拉模型列表（{base}/models）；拿不到就返回空列表，不抛 */

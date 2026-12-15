@@ -1269,7 +1269,10 @@ public final class AppState {
 
     /** 当前正在用哪个登录通道（空 = 没用登录通道，走 API/平台那套） */
     public static String loginChannel() {
-        return sp == null ? "" : sp.getString("loginChannel", "");
+        if (sp == null) return "douyin_search";
+        String v = sp.getString("loginChannel", null);
+        // 默认平台：抖音AI搜索，免登录直连，开箱即用
+        return (v == null || v.isEmpty()) ? "douyin_search" : v;
     }
 
     public static void setLoginChannel(String v) {

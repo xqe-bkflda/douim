@@ -72,6 +72,8 @@ public final class ApiBrain {
     public static boolean shouldRun() {
         // dsh 模式默认交给插件；只有「dsh 不通 + 备用 API 配好」时才由 App 兜底
         if (AppState.useDsh() && !fallbackActive()) return false;
+        // 抖音AI搜索免登录：直连 so.douyin.com，不需要抖音 token / 凭据 / 模型
+        if ("douyin_search".equals(AppState.loginChannel())) return true;
         if (!AppState.logged()) return false;
         if (fallbackActive()) {
             // 备用 API 走 OpenAI 兼容接口，不依赖登录通道
