@@ -257,8 +257,8 @@ final class PageApi {
             pick.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     AppState.setLoginChannel("douyin_search");
-                    LogStore.add("API: 切到抖音AI搜索（免登录直连）");
-                    toast("已切到抖音AI搜索 · 免登录");
+                    LogStore.add("API: 切到抖音ai搜索反代（免登录直连）");
+                    toast("已切到抖音ai搜索反代 · 免登录");
                     buildList();
                 }
             });

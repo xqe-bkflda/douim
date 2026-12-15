@@ -150,6 +150,10 @@ public final class Inbox {
                                         long sender, String senderName, String text, long time,
                                         boolean atMe, boolean mine, boolean admin, String imgUrl,
                                         long msgId, int msgType) {
+        // 代聊总开关关掉：消息根本不进 AI 收件箱。
+        // 聊天记录照常保存/显示（走的是 ImClient/PageChats，不经过这里），
+        // 只是不排队等 AI 回。这样重开代聊时不会把关闭期间的消息翻出来补回。
+        if (!AppState.autoReply()) return;
         String u = imgUrl == null ? "" : imgUrl.trim();
         if ((text == null || text.trim().isEmpty()) && u.isEmpty()) return;
         /*

@@ -120,8 +120,8 @@ public final class LoginChannels {
          * 直连 so.douyin.com 的 AI 搜索 SSE，免登录/免签名/免 Cookie。
          * 移植自 xqe-bkflda/douyin-ai-search-proxy，Java 侧直接 GET，不开后端。
          */
-        Channel dysearch = c("douyin_search", "抖音AI搜索", "抖音", KIND_BROWSER);
-        dysearch.note = "免登录，直连抖音AI搜索。开箱即用";
+        Channel dysearch = c("douyin_search", "抖音ai搜索反代", "抖音", KIND_BROWSER);
+        dysearch.note = "免登录，直连抖音AI搜索反代。开箱即用";
         dysearch.wire = "douyin-search";
         dysearch.chatUrl = "https://so.douyin.com/aweme/v2/search/ai/stream/";
         out.add(dysearch);

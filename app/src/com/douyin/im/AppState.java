@@ -262,6 +262,9 @@ public final class AppState {
 
     public static void setAutoReply(boolean v) {
         if (sp != null) sp.edit().putBoolean("autoReply", v).apply();
+        // 关掉的瞬间把队列里还没处理的存量消息全部作废，
+        // 否则重开时这批旧消息会被当成新消息补回一遍。
+        if (!v) Inbox.markTaken(Inbox.lastSeq());
     }
 
     public static boolean slowPoll() {
@@ -1368,6 +1371,9 @@ public final class AppState {
 
     /** 当前登录通道选中的模型 */
     public static String loginModel() {
+        // 抖音ai搜索反代是免登录直连搜索框，没有真正的模型表；
+        // 展示层统一叫「doubao ai」，免得显示「还没选」让人以为没配好。
+        if ("douyin_search".equals(loginChannel())) return "doubao ai";
         return sp == null ? "" : sp.getString("loginModel", "");
     }
 
