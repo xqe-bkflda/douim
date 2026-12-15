@@ -305,18 +305,82 @@ public final class ApiClient {
      * 上游 so.douyin.com/aweme/v2/search/ai/stream/ 免登录、免签名、免 Cookie，
      * 返回 SSE，正文在每帧 data[].display.display.generation_spans[].text.content。
      * 不开任何后端，App 直接 GET。
+     *
+     * 上游是「搜索」接口，超长 keyword 只取开头一截。原来把整个人设 + 全部历史
+     * 塞进去，对方真正那句排在末尾被截掉，模型就把 uid/人设当素材复述。
+     * 现在走两阶段：① 先把整段历史发给它压成十几个字（关系/氛围摘要）；
+     * ② 再带人设 + 摘要 + 对方那句，问它要这一条回复。
+     * 历史条数仍按用户在设置里配的 contextSize() 拉，一条不少，只是先压缩。
      */
     private static Res douyinSearch(Req r, long t0) {
+        String user = r.user == null ? "" : r.user;
+        String history = extractHistory(user);
+        String target = extractTargetLine(user);
+        String persona = r.system == null ? "" : r.system.trim();
+        if (persona.length() > 240) persona = persona.substring(0, 240);
+
+        String summary = "";
+        // 上下文不到 50 字就不压，直接用原文；超过才调一次搜索接口压到 50 字以内
+        if (history.length() >= 50) {
+            String compressKw = "把下面这段聊天记录压缩到50个字以内，概括两人的关系和聊天氛围。"
+                    + "只输出这几个字，不要解释，不要复述对话：\n" + history;
+            Res s1 = douyinSearchRaw(compressKw, r.timeoutMs);
+            if (s1.ok && !s1.text.isEmpty()) {
+                summary = s1.text.replace("\n", " ").trim();
+                if (summary.length() > 50) summary = summary.substring(0, 50);
+            }
+        } else if (!history.isEmpty()) {
+            summary = history.replace("\n", " ").trim();
+        }
+        StringBuilder kw = new StringBuilder();
+        kw.append("用下面这个人的口吻和你们之间的关系，直接回一句抖音私信。\n");
+        if (!persona.isEmpty()) kw.append("人设：").append(persona).append('\n');
+        if (!summary.isEmpty()) kw.append("你们之前：").append(summary).append('\n');
+        kw.append("对方刚说：").append(target).append('\n');
+        kw.append("只回这一句，别解释，别复述人设和历史。");
+        Res out = douyinSearchRaw(kw.toString(), r.timeoutMs);
+        out.ms = System.currentTimeMillis() - t0;
+        return out;
+    }
+
+    /** 从 buildPrompt 输出里拆出历史块（「最近的聊天记录：」之后、对方那句之前） */
+    private static String extractHistory(String user) {
+        int a = user.indexOf("最近的聊天记录：");
+        if (a < 0) return "";
+        a += "最近的聊天记录：".length();
+        int b = user.indexOf("\n\n对方说：", a);
+        if (b < 0) b = user.indexOf("\n\n群里 ", a);
+        if (b < 0) b = user.indexOf("\n\n[身份]", a);
+        if (b < 0) return "";
+        return user.substring(a, b).trim();
+    }
+
+    /** 从 buildPrompt 输出里抠出对方真正那句（「对方说：/群里 X 说：/主人直接问：」之后） */
+    private static String extractTargetLine(String user) {
+        int a = -1;
+        int b = user.indexOf("\n对方说：\n");
+        if (b >= 0) a = b + "\n对方说：\n".length();
+        if (a < 0) {
+            int g = user.indexOf("群里 ");
+            b = g < 0 ? -1 : user.indexOf("说：\n", g);
+            if (b >= 0) a = b + "说：\n".length();
+        }
+        if (a < 0) {
+            b = user.indexOf("主人直接问：\n");
+            if (b >= 0) a = b + "主人直接问：\n".length();
+        }
+        if (a < 0) return user.trim();
+        int z = user.indexOf("\n\n就这一句", a);
+        if (z < 0) z = user.indexOf("\n\n[系统]", a);
+        if (z < 0) return user.substring(a).trim();
+        return user.substring(a, z).trim();
+    }
+
+    /** 抖音 AI 搜索的底层 GET：keyword → SSE 正文 */
+    private static Res douyinSearchRaw(String keyword, int timeoutMs) {
         Res out = new Res();
         HttpURLConnection c = null;
         try {
-            StringBuilder kw = new StringBuilder();
-            // 人设放最前，尽量让它按人设的口吻答；正文后面带上下文+对方这句
-            if (r.system != null && !r.system.trim().isEmpty()) {
-                kw.append(r.system.trim()).append("\n\n");
-            }
-            kw.append(r.user == null ? "" : r.user.trim());
-            String keyword = kw.toString();
             String ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
             String url = "https://so.douyin.com/aweme/v2/search/ai/stream/"
@@ -329,7 +393,7 @@ public final class ApiClient {
             c = (HttpURLConnection) new URL(url).openConnection();
             c.setRequestMethod("GET");
             c.setConnectTimeout(15000);
-            c.setReadTimeout(Math.max(20000, r.timeoutMs));
+            c.setReadTimeout(Math.max(20000, timeoutMs));
             c.setRequestProperty("User-Agent", ua);
             c.setRequestProperty("Referer", "https://so.douyin.com/s?keyword="
                     + java.net.URLEncoder.encode(keyword, "UTF-8") + "&pd=ai_search");
@@ -347,7 +411,7 @@ public final class ApiClient {
         } catch (Throwable e) {
             out.error = String.valueOf(e);
         } finally {
-            out.ms = System.currentTimeMillis() - t0;
+            out.ms = System.currentTimeMillis();
             if (c != null) try { c.disconnect(); } catch (Throwable ignored) { }
         }
         return out;
