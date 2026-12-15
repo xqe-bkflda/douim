@@ -1070,6 +1070,11 @@ public final class LocalApi {
      *     （{@link Inbox#since}，不落锁），把取走权留给 ApiBrain。
      */
     private static String inbox(int since) {
+        // 代聊总开关关掉：插件一条都不给。用 since 只读、不 take，
+        // 重新打开后这批消息还在，不会丢。
+        if (!AppState.autoReply()) {
+            return "{\"ok\":true,\"last\":" + Inbox.lastSeq() + ",\"items\":[]}";
+        }
         List<Inbox.Entry> list = AppState.useDsh() ? Inbox.take(since) : Inbox.since(since);
         StringBuilder sb = new StringBuilder("{\"ok\":true,\"last\":").append(Inbox.lastSeq());
         sb.append(",\"items\":[");

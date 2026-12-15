@@ -275,6 +275,11 @@ public class AutoReply {
                 while (com.douyin.im.AutoReply.this.running) {
                     com.douyin.im.AutoReply.access$508(com.douyin.im.AutoReply.this);
                     try {
+                        // 代聊总开关：关掉后原生引擎也不拉消息、不自动回
+                        if (!com.douyin.im.AppState.autoReply()) {
+                            java.lang.Thread.sleep(1000L);
+                            continue;
+                        }
                         // 两条快通道并发跑：串行要等两次网络往返，并发只等最慢的那次
                         // 全局流会把这个账号所有会话的新消息「完整 content」全下载下来 ——
                         // 那些一分钟几十条的灌水群，每条视频卡就 6KB，拉一次就是几十 KB，

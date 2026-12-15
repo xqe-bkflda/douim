@@ -221,6 +221,17 @@ public class PageSettings extends ScrollView {
         buildBackendDetail();
 
         Card c2 = new Card(p, "行为", false);
+        c2.put("代聊", "关掉就不自动回任何消息",
+                toggle(AppState.autoReply(), new Runnable() {
+                    public void run() {
+                        boolean now = !AppState.autoReply();
+                        AppState.setAutoReply(now);
+                        LogStore.add("Setting: [代聊] → " + (now ? "开" : "关"));
+                        ApiBrain.refresh();
+                        toast(now ? "代聊已开" : "代聊已关，AI 不再自动回");
+                    }
+                }));
+        c2.line();
         c2.put("智能限速", "按群节律限速；关掉 = 秒回",
                 toggle(AppState.slowPoll(), new Runnable() {
                     public void run() {

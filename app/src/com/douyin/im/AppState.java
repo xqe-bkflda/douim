@@ -252,6 +252,18 @@ public final class AppState {
      * 关掉 = 用户明确要更激进：出口闸门整个拆掉（最小间隔 0），
      * 群间隔砍到 1/3，后台快档 ×2/3 —— 秒回、抓撤回快，但更容易被风控。
      */
+    /**
+     * 代聊总开关（默认开）。关掉后 AI 不再自动回复任何消息：
+     * 外部 API 模式的 ApiBrain 停手，dsh 模式的插件也拿不到收件箱。
+     */
+    public static boolean autoReply() {
+        return sp == null || sp.getBoolean("autoReply", true);
+    }
+
+    public static void setAutoReply(boolean v) {
+        if (sp != null) sp.edit().putBoolean("autoReply", v).apply();
+    }
+
     public static boolean slowPoll() {
         return sp == null || sp.getBoolean("slowPoll", true);
     }

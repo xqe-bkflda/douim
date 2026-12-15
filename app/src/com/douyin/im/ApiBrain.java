@@ -70,6 +70,8 @@ public final class ApiBrain {
      *   ③ 有登录态（没 token 连发送都做不到）
      */
     public static boolean shouldRun() {
+        // 代聊总开关：关掉后外部 API 这条路立刻停手
+        if (!AppState.autoReply()) return false;
         // dsh 模式默认交给插件；只有「dsh 不通 + 备用 API 配好」时才由 App 兜底
         if (AppState.useDsh() && !fallbackActive()) return false;
         // 抖音AI搜索免登录：直连 so.douyin.com，不需要抖音 token / 凭据 / 模型
@@ -138,6 +140,11 @@ public final class ApiBrain {
     /** 配置改了之后调一次：只要不是 dsh 模式就常驻，条件在 loop 里逐轮判断 */
     public static void refresh() {
         ApiBrain b = ONE;
+        // 代聊总开关关掉：两条路都停（ApiBrain 停手；dsh 插件由 LocalApi.inbox 挡住）
+        if (!AppState.autoReply()) {
+            if (b.isRunning()) b.stop();
+            return;
+        }
         // dsh 通着就交给插件；dsh 不通但配了备用 API 时也要顶上
         if (AppState.useDsh() && !fallbackActive()) {
             if (b.isRunning()) b.stop();
@@ -151,6 +158,7 @@ public final class ApiBrain {
      * 为什么现在不跑 —— 给日志一句人话，省得用户拿着「没反应」猜。
      */
     static String whyNotRun() {
+        if (!AppState.autoReply()) return "代聊开关已关，不自动回复";
         if (AppState.useDsh() && !fallbackActive()) return "当前是 dsh 模式，代聊交给插件";
         if (fallbackActive()) return "dsh 不通，走备用 API（" + AppState.fallbackApiModel() + "）";
         if (!AppState.logged()) return "还没登录抖音";
