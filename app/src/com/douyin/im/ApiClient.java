@@ -314,9 +314,11 @@ public final class ApiClient {
      */
     private static Res douyinSearch(Req r, long t0) {
         String user = r.user == null ? "" : r.user;
-        String history = extractHistory(user);
-        String target = extractTargetLine(user);
-        String persona = r.system == null ? "" : r.system.trim();
+        // 群聊里对方名字没同步下来时，ApiBrain 会用 sender 的 uid 顶上（一串纯数字），
+        // 模型读到就当素材复述，回复开头冒出一长串数字。这里在抖音这条线统一洗掉。
+        String history = stripUid(extractHistory(user));
+        String target = stripUid(extractTargetLine(user));
+        String persona = stripUid(r.system == null ? "" : r.system.trim());
         if (persona.length() > 240) persona = persona.substring(0, 240);
 
         String summary = "";
@@ -343,14 +345,21 @@ public final class ApiClient {
         return out;
     }
 
+    /** 洗掉 8 位以上的纯数字（uid / 群号）——模型爱把它们当素材复述到回复开头 */
+    private static String stripUid(String s) {
+        if (s == null || s.isEmpty()) return "";
+        return s.replaceAll("\\d{8,}", "").trim();
+    }
+
     /** 从 buildPrompt 输出里拆出历史块（「最近的聊天记录：」之后、对方那句之前） */
     private static String extractHistory(String user) {
         int a = user.indexOf("最近的聊天记录：");
         if (a < 0) return "";
         a += "最近的聊天记录：".length();
-        int b = user.indexOf("\n\n对方说：", a);
-        if (b < 0) b = user.indexOf("\n\n群里 ", a);
-        if (b < 0) b = user.indexOf("\n\n[身份]", a);
+        // history 块末尾只有一个 \n（buildPrompt 里 sb.append('\n')），不是两个
+        int b = user.indexOf("\n对方说：", a);
+        if (b < 0) b = user.indexOf("\n群里 ", a);
+        if (b < 0) b = user.indexOf("\n[身份]", a);
         if (b < 0) return "";
         return user.substring(a, b).trim();
     }
