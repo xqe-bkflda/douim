@@ -448,7 +448,9 @@ public final class ApiClient {
                 from = ci + 9;
             }
         }
-        return sb.toString();
+        // 抖音 AI 搜索会在回答正文里带引用文献的长数字 id（如 7706120540492755215），
+        // 原样发出去就是回复开头那串数字。输出层统一洗掉。
+        return stripUid(sb.toString());
     }
 
     /** 拉模型列表（{base}/models）；拿不到就返回空列表，不抛 */
