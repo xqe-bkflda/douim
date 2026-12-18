@@ -131,13 +131,16 @@ public class EcdhExportActivity extends Activity {
             @Override
             public void onPageStarted(WebView v, String url, android.graphics.Bitmap favicon) {
                 hooked = false;
+                gotStatus = false; gotResult = false;
                 injectTokenNow();
                 injectTokenLater(300);
             }
             @Override
             public void onPageFinished(WebView v, String url) {
+                injectTokenNow();
                 injectTokenLater(600);
                 injectTokenLater(2000);
+                startPolling(); // 不依赖桥，直接轮询 JS 全局状态
             }
         });
         LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(
@@ -185,6 +188,75 @@ public class EcdhExportActivity extends Activity {
         ui.postDelayed(new Runnable() {
             public void run() { injectTokenNow(); }
         }, ms);
+    }
+
+    /** 不依赖 DshBridge 桥：直接轮询 JS 全局状态，用 evaluateJavascript 的返回值拿数据 */
+    private int pollCount = 0;
+    private boolean gotStatus = false, gotResult = false;
+    private void startPolling() {
+        pollCount = 0;
+        pollOnce();
+    }
+    private void pollOnce() {
+        if (gotResult || pollCount++ > 240) return; // 最多 2 分钟
+        try {
+            web.evaluateJavascript(
+                "(function(){try{return JSON.stringify(window.__DSH_T__||{none:1})}catch(e){return '{}'}})()",
+                new android.webkit.ValueCallback<String>() {
+                    public void onReceiveValue(String v) {
+                        handlePoll(v == null ? "" : v);
+                        ui.postDelayed(new Runnable() { public void run() { pollOnce(); } }, 500);
+                    }
+                });
+        } catch (Throwable e) {
+            ui.postDelayed(new Runnable() { public void run() { pollOnce(); } }, 1000);
+        }
+    }
+    private void handlePoll(String v) {
+        if (v.isEmpty() || v.equals("\"{}\"") || v.indexOf("none") >= 0 && v.indexOf("hooked") < 0) return;
+        // 诊断：把原始回传也写出去，确认脚本到底装没装
+        if (pollCount == 1 || pollCount == 20) save("probe.json", v);
+        boolean isHooked = v.indexOf("hooked") >= 0;
+        boolean isIdentity = v.indexOf("identity") >= 0;
+        if (isHooked && !gotStatus) {
+            gotStatus = true;
+            save("token_status.json", v);
+            updateUi("hook 已装上 · " + stamp() + "（点开会话触发 token）", v);
+        }
+        if (isIdentity && !gotResult) {
+            gotResult = true;
+            save("token_export.json", v);
+            String tok = extractToken(v);
+            if (!tok.isEmpty()) lastToken = tok;
+            updateUi(tok.isEmpty() ? "身份请求已抓到，但没读出 token · " + stamp()
+                                   : "已拿到 token · " + stamp(), v);
+        }
+    }
+    /** 从 JSON 里捞 token 字符串（字段可能在嵌套的 result 对象里） */
+    private static String extractToken(String json) {
+        if (json == null) return "";
+        String[] marks = { "\\\"token\\\":\\\"", "\"token\":\"" };
+        for (String mark : marks) {
+            int at = json.indexOf(mark);
+            if (at < 0) continue;
+            int i = at + mark.length();
+            StringBuilder sb = new StringBuilder();
+            while (i < json.length()) {
+                char c = json.charAt(i);
+                if (c == '\\' && i + 1 < json.length()) {
+                    char d = json.charAt(i + 1);
+                    if (d == 'n') sb.append('\n'); else if (d == 't') sb.append('\t');
+                    else if (d == 'r') sb.append('\r'); else if (d == '"') sb.append('"');
+                    else sb.append(d);
+                    i += 2; continue;
+                }
+                if (c == '"') break;
+                sb.append(c); i++;
+            }
+            String r = sb.toString();
+            if (!r.isEmpty()) return r;
+        }
+        return "";
     }
 
     private void injectCookie(String cookie) {
