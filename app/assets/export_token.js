@@ -194,4 +194,16 @@
       return origSend.apply(this, arguments);
     };
   }
+
+  // ---------- 装好就回传确认信号：看到它才算注入成功 ----------
+  setTimeout(function () {
+    send({
+      ok: 0,
+      stage: 'hooked',
+      fetchHooked: typeof window.fetch === 'function' && window.fetch !== origFetch,
+      xhrHooked: !!(XHR && XHR.prototype && XHR.prototype.send !== undefined),
+      sdkPresent: !!window.securitySDK,
+      hint: 'hook 已装；在聊天页点开一个会话，SDK 调 get_identity_security_token 时自动回传 token'
+    });
+  }, 100);
 })();
