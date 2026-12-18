@@ -47,18 +47,17 @@ public class EcdhExportActivity extends Activity {
         super.onCreate(b);
         setTitle("导出签名密钥 ECDH");
 
-        // 读注入脚本（打包在 assets 里）
-        try {
-            byte[] buf = new byte[16384];
-            java.io.InputStream in = getAssets().open("export_ecdh.js");
-            StringBuilder sb = new StringBuilder();
-            int n;
-            while ((n = in.read(buf)) > 0) sb.append(new String(buf, 0, n, "UTF-8"));
-            in.close();
-            script = sb.toString();
-        } catch (Exception e) {
-            script = "";
-            LogStore.add("ECDH: 读 export_ecdh.js 失败 " + e);
+        // 读注入脚本：优先外部文件（热更新，改脚本不用重装 APK），没有再退回 assets
+        script = readExternalScript();
+        if (script.isEmpty()) {
+            try {
+                java.io.InputStream in = getAssets().open("export_ecdh.js");
+                script = readAll(in);
+                LogStore.add("ECDH: 用 assets 内置脚本");
+            } catch (Exception e) {
+                script = "";
+                LogStore.add("ECDH: 读 export_ecdh.js 失败 " + e);
+            }
         }
 
         ScrollView sv = new ScrollView(this);
@@ -125,7 +124,39 @@ public class EcdhExportActivity extends Activity {
         web.loadUrl("https://www.douyin.com/chat");
     }
 
+    /** 外部脚本路径：跟 send_faithful.py 同目录，改这个文件即热更新 */
+    private static final String EXT_SCRIPT = "/sdcard/Download/DSH-Go/douyin-webim/export_ecdh.js";
+
+    private String readExternalScript() {
+        try {
+            File f = new File(EXT_SCRIPT);
+            if (!f.exists() || f.length() == 0) return "";
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            String s = readAll(in);
+            LogStore.add("ECDH: 用外部脚本 " + f.length() + "B");
+            return s;
+        } catch (Exception e) {
+            LogStore.add("ECDH: 外部脚本读取失败，回退 assets " + e);
+            return "";
+        }
+    }
+
+    private static String readAll(java.io.InputStream in) throws Exception {
+        byte[] buf = new byte[16384];
+        StringBuilder sb = new StringBuilder();
+        int n;
+        try {
+            while ((n = in.read(buf)) > 0) sb.append(new String(buf, 0, n, "UTF-8"));
+        } finally {
+            try { in.close(); } catch (Throwable ignored) { }
+        }
+        return sb.toString();
+    }
+
     private void reload() {
+        // 每次重载都重读脚本——改完 sdcard 文件点一下就生效
+        String fresh = readExternalScript();
+        if (!fresh.isEmpty()) script = fresh;
         out.setText("状态：重新加载…\n" + out.getText().toString().replaceFirst("^状态：[^\\n]*\\n", ""));
         injectCookie(AppState.cookie);
         web.loadUrl("https://www.douyin.com/chat");
