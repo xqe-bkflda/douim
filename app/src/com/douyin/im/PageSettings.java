@@ -576,6 +576,17 @@ public class PageSettings extends ScrollView {
                 ? "没有（先去登录）" : AppState.cookie.length() + " 字符", null);
         c2.line();
         c2.put("本地密钥", describeKey(), null);
+        // 导出网页 IM 的 ECDH 签名密钥（只导 key，不发消息）
+        c2.actions(HudKit.action(host, "导出签名密钥 ECDH", true,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        try {
+                            host.startActivity(new Intent(host, EcdhExportActivity.class));
+                        } catch (Throwable e) {
+                            toast("打开失败 " + e);
+                        }
+                    }
+                }));
 
         /*
          * 赞助。
