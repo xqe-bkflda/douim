@@ -1,25 +1,28 @@
 # 抖IM · DouIM
 
-> 抖音私信的第三方 Android 客户端。接 DSH 或外部 API 做 AI 代聊，带防撤回、资料查询、卡片发包
+> 抖音私信的第三方 Android 客户端。接 DSH 或外部 API 做 AI 代聊，带防撤回、资料查询、卡片发包。
+>
+> **v3.5.26** · 纯 aapt2 + javac 构建，零第三方依赖
+
 ---
 
 ## 界面
 
-| 登录 | 仪表盘 |
+| 仪表盘 | 聊天 |
 |---|---|
-| ![登录](docs/screenshots/13-login.jpg) | ![仪表盘](docs/screenshots/01-dashboard.jpg) |
+| ![仪表盘](docs/screenshots/01-dashboard.jpg) | ![聊天](docs/screenshots/02-chat.jpg) |
 
-| 聊天 | 发送 |
+| 发送 | 日志 |
 |---|---|
-| ![聊天](docs/screenshots/02-chat.jpg) | ![发送](docs/screenshots/03-send.jpg) |
+| ![发送](docs/screenshots/03-send.jpg) | ![日志](docs/screenshots/04-log.jpg) |
 
-| 日志 | 设置 · 外部 API |
+| 设置 · 外部 API 模式 | 设置 · DSH 模式 |
 |---|---|
-| ![日志](docs/screenshots/04-log.jpg) | ![设置-外部API](docs/screenshots/05-settings.jpg) |
+| ![设置-外部API](docs/screenshots/05-settings.jpg) | ![设置-DSH](docs/screenshots/05-settings-dsh.jpg) |
 
-| 设置 · DSH 模式 |
-|---|
-| ![设置-DSH](docs/screenshots/05-settings-dsh.jpg) |
+登录页（一键登录 / 注入 Cookie）：
+
+![登录页](docs/screenshots/13-login.jpg)
 
 ---
 
@@ -76,6 +79,22 @@
 ## 安装
 
 去 [Releases](https://github.com/xqe-bkflda/douim/releases) 下最新的 APK，传到手机点安装。Android 5.0+。
+
+---
+
+## 关于风控 / 发消息失败（错误码 8610）
+
+本 APP 不会导致账号封号或风控。如果出现发消息失败，日志里提示 `checkCode=2`，并带下面这段返回：
+
+```
+{"status_code":8610,"tips":"","status_msg":{"msg_type":2,"msg_content":{"tips":"","template":[]}},"decision_type":"","raw_check_code":2,"extra":"","decision_conf":"","popup_conf":"","identity_verification_decision":""}
+```
+
+这是错误码 **8610**。含义是被风控了，但和普通风控不同：
+
+- 不会导致抖音 APP 端 / 抖音网页端任何功能无法使用
+- 不会影响防撤回等功能
+- 出现后建议关闭代聊功能，养号一天再开
 
 ---
 
