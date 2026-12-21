@@ -1,107 +1,121 @@
+<div align="center">
+
+<img src="app/res/mipmap-xxxhdpi/ic_launcher.png" width="112" alt="DouIM" />
+
 # 抖IM · DouIM
 
-> 抖音私信的第三方 Android 客户端。接 DSH 或外部 API 做 AI 代聊，带防撤回、资料查询、卡片发包。
->
-> **v3.5.26** · 纯 aapt2 + javac 构建，零第三方依赖
+**抖音私信的第三方 Android 客户端**
+
+读得到撤回的消息，看得了交换的原图，接得上你常用的 AI。
+
+[![Release](https://img.shields.io/github/v/release/xqe-bkflda/douim?style=flat-square&label=release)](https://github.com/xqe-bkflda/douim/releases)
+[![License](https://img.shields.io/github/license/xqe-bkflda/douim?style=flat-square)](LICENSE)
+[![Android](https://img.shields.io/badge/Android-5.0%2B-3ddc84?style=flat-square&logo=android&logoColor=white)](#安装)
+[![Build](https://img.shields.io/badge/build-aapt2%20%2B%20javac-8a2be2?style=flat-square)](#自己编译)
+
+[下载](#安装) · [功能](#功能) · [协议逆向](#协议逆向研究) · [编译](#自己编译) · [English](#english)
+
+</div>
+
+---
+
+## 它是什么
+
+DouIM 是一个不依赖官方 App 的抖音私信客户端。它直接对接抖音的 IM 协议，把聊天、收发消息、会话资料这些事放回你自己手里，再往上加一层普通客户端没有的能力：**消息落盘、撤回可查、卡片可读、AI 可代聊**。
+
+单 APK，无 Gradle，无第三方依赖，Android 5.0 起可用。
 
 ---
 
 ## 界面
 
-| 仪表盘 | 聊天 |
-|---|---|
-| ![仪表盘](docs/screenshots/01-dashboard.jpg) | ![聊天](docs/screenshots/02-chat.jpg) |
+<p align="center">
+  <img src="docs/screenshots/01-dashboard.jpg" width="30%" alt="仪表盘" />
+  <img src="docs/screenshots/02-chat.jpg" width="30%" alt="聊天" />
+  <img src="docs/screenshots/03-send.jpg" width="30%" alt="发送" />
+</p>
 
-| 发送 | 日志 |
-|---|---|
-| ![发送](docs/screenshots/03-send.jpg) | ![日志](docs/screenshots/04-log.jpg) |
-
-| 设置 · 外部 API 模式 | 设置 · DSH 模式 |
-|---|---|
-| ![设置-外部API](docs/screenshots/05-settings.jpg) | ![设置-DSH](docs/screenshots/05-settings-dsh.jpg) |
-
-登录页（一键登录 / 注入 Cookie）：
-
-![登录页](docs/screenshots/13-login.jpg)
+<p align="center">
+  <img src="docs/screenshots/05-settings.jpg" width="30%" alt="设置 · 外部 API" />
+  <img src="docs/screenshots/13-login.jpg" width="30%" alt="登录" />
+  <img src="docs/screenshots/04-log.jpg" width="30%" alt="日志" />
+</p>
 
 ---
 
 ## 功能
 
-**代聊**
-- 两种后端：本机 DSH 或任意 OpenAI 兼容的外部 API（默认外部 API，切换后需重启 App）
-- 智能限速、分段回复 `[fd]`、蓝字回复、读通知
-- 白名单 / 黑名单、隐藏会话（纯本地，服务端不知情）
-- 只填人设提示词，其余协议由引擎拼
+### 防撤回
 
-**防撤回** —— 每条消息第一次读到就记原文并落盘，撤回后用原文顶回去；重启、杀进程都还在，图片照样显示。
+每条消息**第一次读到**就把原文落盘，撤回后用原文顶回去。重启、杀进程都还在，图片照样显示。
 
-**悄悄看** —— 已被撤回的消息（需后台运行）、别人分享的视频封面（视频不可见也能看）、卡片 JSON、以图换图、交换位置、默契问答、仅看一次消息。
+### 悄悄看
 
-交换位置（位置卡片 + 卡片 JSON）：
+- 已被撤回的消息（后台运行时持续抓取）
+- 别人分享的视频封面（视频不可见也能看）
+- 卡片 JSON 原文
+- 以图换图的原图
+- 交换位置的位置卡片与坐标
+- 默契问答的答案
+- 仅看一次消息
 
-| 位置卡片 | 卡片 JSON |
-|---|---|
-| ![交换位置](docs/screenshots/06-change-view-map.jpg) | ![卡片JSON](docs/screenshots/07-change-view-json.jpg) |
+<p align="center">
+  <img src="docs/screenshots/08-origin-image.jpg" width="24%" alt="以图换图" />
+  <img src="docs/screenshots/06-change-view-map.jpg" width="24%" alt="交换位置" />
+  <img src="docs/screenshots/07-change-view-json.jpg" width="24%" alt="卡片 JSON" />
+  <img src="docs/screenshots/09-quiz-qa.jpg" width="24%" alt="默契问答" />
+</p>
 
-以图换图（原图）：
+### 资料查询
 
-![以图换图](docs/screenshots/08-origin-image.jpg)
+加好友时间、对方注册时间、群创建时间、IP 归属地、头像 / 昵称 / 抖音号、在线状态、未读数。
 
-默契问答（问 / 答）：
+<p align="center">
+  <img src="docs/screenshots/11-profile-single.jpg" width="30%" alt="对话资料" />
+  <img src="docs/screenshots/12-profile-group.jpg" width="30%" alt="群聊资料" />
+</p>
 
-![默契问答](docs/screenshots/09-quiz-qa.jpg)
+### AI 代聊
 
-仅看一次消息：
+两种后端，设置里一键切换：
 
-![仅看一次](docs/screenshots/10-once-message.jpg)
+- **抖音 AI 反代** — 免登录，直连抖音 AI 搜索，开箱即用
+- **外部 API** — 任意 OpenAI 兼容地址与 key
+- **本机 DSH** — 配对插件后走本地引擎（见下文）
 
-资料查询 —— 加好友时间、对方注册时间、群创建时间、IP 归属地、头像 / 昵称 / 抖音号、在线状态、未读数。
+支持智能限速、分段回复 `[fd]`、蓝字回复、读通知、白名单 / 黑名单、隐藏会话。只填人设提示词，协议由引擎拼。
 
-单聊资料卡（IP 归属地）：
+其他登录通道：WorkBuddy 国内版 / 国际版、TRAE、书生·端砚、超级麦吉。
 
-| 对话资料 |
-|---|
-| ![对话资料](docs/screenshots/11-profile-single.jpg) |
+### 发数据包
 
-群聊资料卡：
+文本 / 图片 / 表情 / 视频 / 直播 / 音乐 / 链接 / 商品 / Poi / 榜单 / 优惠券，支持引用回复、@ 人、原生媒体上传。发送页可以手写 JSON，想怎么拼就怎么拼。
 
-| 群聊资料 |
-|---|
-| ![群聊资料](docs/screenshots/12-profile-group.jpg) |
+### 其他
 
-**发数据包** —— 文本 / 图片 / 表情 / 视频 / 直播 / 音乐 / 链接 / 商品 / Poi / 榜单 / 优惠券，支持引用回复、@ 人、原生媒体上传。
-
-**其他** —— 本地消息缓存、全屏看图、图片 AES-256-GCM 解密、多引擎混合轮询。
+本地消息缓存、全屏看图、图片 AES-256-GCM 解密、多引擎混合轮询。
 
 ---
 
 ## 安装
 
-去 [Releases](https://github.com/xqe-bkflda/douim/releases) 下最新的 APK，传到手机点安装。Android 5.0+。
+去 [Releases](https://github.com/xqe-bkflda/douim/releases) 下载最新的 APK，传到手机点安装。Android 5.0+。
 
 ---
 
-## 关于风控 / 发消息失败（错误码 8610）
+## 协议逆向研究
 
-本 APP 不会导致账号封号或风控。如果出现发消息失败，日志里提示 `checkCode=2`，并带下面这段返回：
+抖音网页端接口协议与 SSO 签名校验的完整逆向分析在独立仓库：
 
-```
-{"status_code":8610,"tips":"","status_msg":{"msg_type":2,"msg_content":{"tips":"","template":[]}},"decision_type":"","raw_check_code":2,"extra":"","decision_conf":"","popup_conf":"","identity_verification_decision":""}
-```
+**[xqe-bkflda/douyin-web-reverse](https://github.com/xqe-bkflda/douyin-web-reverse)**
 
-这是错误码 **8610**。含义是被风控了，但和普通风控不同：
-
-- 不会导致抖音 APP 端 / 抖音网页端任何功能无法使用
-- 不会影响防撤回等功能
-- 出现后建议关闭代聊功能，养号一天再开
+本仓库 [`docs/`](docs/) 里放的是 App 侧相关的逆向笔记（ByteIM token 体系、引用消息结构、合并转发卡片、上传链路、私信图片解密、uid → 注册时间推断等），两个仓库互为补充。
 
 ---
 
 ## 接 DSH（可选）
 
-App 自己不调模型。要用本机 DSH 代聊，需装配对插件
-[xqe-bkflda/douyinIM_for_dsh](https://github.com/xqe-bkflda/douyinIM_for_dsh)：
+App 自己不调模型。要用本机 DSH 代聊，需装配对插件 [xqe-bkflda/douyinIM_for_dsh](https://github.com/xqe-bkflda/douyinIM_for_dsh)：
 
 ```bash
 cp -r douyinIM_for_dsh ~/.dsh/dsh-go/plugins/local-douyin-im
@@ -109,14 +123,13 @@ dsh plugin --profile web add ~/.dsh/dsh-go/plugins/local-douyin-im
 # 重启引擎
 ```
 
-链路：`抖音 ←→ 抖IM App ←→ 127.0.0.1:8791 ←→ 插件 ←→ DSH`，两者配对使用。
-不想用 DSH 就在设置里切外部 API 模式，填任意 OpenAI 兼容地址和 key，不需要插件。
+链路：`抖音 ←→ 抖IM App ←→ 127.0.0.1:8791 ←→ 插件 ←→ DSH`，两者配对使用。不想用 DSH 就在设置里切外部 API 模式，填任意 OpenAI 兼容地址和 key，不需要插件。
 
 ---
 
 ## 自己编译
 
-不用 Gradle，只用 Android SDK 的 `aapt2` / `javac` / `d8`。配好 `env.sh` 里的 SDK 路径后：
+不用 Gradle，只用 Android SDK 的 `aapt2` / `javac` / `d8`。配好 `build.sh` 里的 SDK 路径后：
 
 ```bash
 bash build.sh
@@ -128,11 +141,45 @@ bash build.sh
 
 ---
 
-## 关于本仓库
+## 目录结构
 
-协议研究 + 个人自用工具，非官方客户端。逆向报告在 [`docs/`](docs/)：
-ByteIM token 体系、引用消息结构、合并转发卡片、上传链路、私信图片解密、uid → 注册时间推断等。
+```text
+app/
+  AndroidManifest.xml      清单与权限
+  assets/                  渠道模型表、内置资源
+  res/                     图标与样式
+  src/com/douyin/im/       全部 Java 源码
+build.sh                   六步构建脚本
+docs/                      App 侧逆向笔记与截图
+product.html               产品介绍页
+```
+
+---
+
+## 关于风控 / 发消息失败（错误码 8610）
+
+本 App 不会导致账号封号或风控。如果出现发消息失败，日志里提示 `checkCode=2`，并带下面这段返回：
+
+```json
+{"status_code":8610,"tips":"","status_msg":{"msg_type":2,"msg_content":{"tips":"","template":[]}},"decision_type":"","raw_check_code":2,"extra":"","decision_conf":"","popup_conf":"","identity_verification_decision":""}
+```
+
+这是错误码 **8610**。含义是被风控了，但和普通风控不同：
+
+- 不会导致抖音 App 端 / 网页端任何功能无法使用
+- 不会影响防撤回等功能
+- 出现后建议关闭代聊功能，养号一天再开
+
+---
+
+## English
+
+**DouIM** is a third-party Android client for Douyin (TikTok China) private messages. It talks to Douyin's IM protocol directly and adds what the official app doesn't give you: local message persistence, recall recovery, readable card payloads, and pluggable AI auto-reply (built-in Douyin AI reverse proxy, any OpenAI-compatible API, or local DSH). Single APK, no Gradle, no third-party dependencies, Android 5.0+.
+
+> Protocol research on Douyin web endpoints and SSO signature validation lives in [xqe-bkflda/douyin-web-reverse](https://github.com/xqe-bkflda/douyin-web-reverse).
+
+---
 
 ## License
 
-仅供学习研究。使用本工具产生的任何后果由使用者自行承担。
+[MIT](LICENSE) · 仅供学习研究，使用本工具产生的任何后果由使用者自行承担。
