@@ -6,14 +6,14 @@
 
 **抖音私信的第三方 Android 客户端**
 
-读得到撤回的消息，看得了交换的原图，接得上你常用的 AI。
+防撤回 - 无需交换获得交换图片 - ai代聊等
 
 [![Release](https://img.shields.io/github/v/release/xqe-bkflda/douim?style=flat-square&label=release)](https://github.com/xqe-bkflda/douim/releases)
 [![License](https://img.shields.io/github/license/xqe-bkflda/douim?style=flat-square)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-5.0%2B-3ddc84?style=flat-square&logo=android&logoColor=white)](#安装)
 [![Build](https://img.shields.io/badge/build-aapt2%20%2B%20javac-8a2be2?style=flat-square)](#自己编译)
 
-[下载](#安装) · [功能](#功能) · [协议逆向](#协议逆向研究) · [编译](#自己编译) · [English](#english)
+[下载](#安装) · [功能](#功能) · [协议逆向](#协议逆向研究) · [编译](#自己编译) 
 
 </div>
 
@@ -21,7 +21,7 @@
 
 ## 它是什么
 
-DouIM 是一个不依赖官方 App 的抖音私信客户端。它直接对接抖音的 IM 协议，把聊天、收发消息、会话资料这些事放回你自己手里，再往上加一层普通客户端没有的能力：**消息落盘、撤回可查、卡片可读、AI 可代聊**。
+DouIM 是一个不依赖官方 App 的抖音私信客户端。它直接对接抖音的 IM 协议，把聊天、收发消息、会话资料这些事放回你自己手里，再往上加一层普通客户端没有的能力：**消息落盘、撤回可查、卡片可读、AI代聊**。
 
 单 APK，无 Gradle，无第三方依赖，Android 5.0 起可用。
 
@@ -171,8 +171,6 @@ product.html               产品介绍页
 - 出现后建议关闭代聊功能，养号一天再开
 
 ---
-
-## English
 
 **DouIM** is a third-party Android client for Douyin (TikTok China) private messages. It talks to Douyin's IM protocol directly and adds what the official app doesn't give you: local message persistence, recall recovery, readable card payloads, and pluggable AI auto-reply (built-in Douyin AI reverse proxy, any OpenAI-compatible API, or local DSH). Single APK, no Gradle, no third-party dependencies, Android 5.0+.
 
