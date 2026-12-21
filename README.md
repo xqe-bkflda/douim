@@ -11,6 +11,7 @@
 [![Release](https://img.shields.io/github/v/release/xqe-bkflda/douim?style=flat-square&label=release)](https://github.com/xqe-bkflda/douim/releases)
 [![License](https://img.shields.io/github/license/xqe-bkflda/douim?style=flat-square)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-5.0%2B-3ddc84?style=flat-square&logo=android&logoColor=white)](#安装)
+[![Downloads](https://img.shields.io/github/downloads/xqe-bkflda/douim/total?style=flat-square)](https://github.com/xqe-bkflda/doui/releases)
 [![Build](https://img.shields.io/badge/build-aapt2%20%2B%20javac-8a2be2?style=flat-square)](#自己编译)
 
 [下载](#安装) · [功能](#功能) · [协议逆向](#协议逆向研究) · [编译](#自己编译) 
