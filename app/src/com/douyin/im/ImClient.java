@@ -1387,6 +1387,8 @@ public final class ImClient {
 
     /** 最近一次请求的原始诊断信息 */
     public String lastDiag = "";
+    /** 上一次 cmd 301 响应里服务端明确给的 has_more（field 3） */
+    public boolean lastHistoryHasMore = false;
     /** 上一次全局流响应的原始字节数（诊断 / 调 inbox_type 用） */
     public static int lastGlobalLen = 0;
     /**
@@ -1445,7 +1447,6 @@ public final class ImClient {
             int goodInbox = -1, goodSort = -1;
             for (int inbox : inboxes) {
                 for (int sort : sorts) {
-                    if (hInbox >= 0 && (inbox != hInbox || sort != hSort)) continue;
                     /*
                      * ===== 翻页 =====
                      *
@@ -1666,7 +1667,8 @@ public final class ImClient {
                     }
                     diag.append(tag).append(" 累计=").append(n).append(" 条\n");
                 }
-                if (goodInbox >= 0 && hInbox < 0) break;   // 这一类已经拿到数据，别再试剩下的组合
+                // 不再「拿到数据就 break」：不同 inbox/sort 的组合返回的前 50 个
+                // 不是同一批，全部合并才能尽量拿全。
             }
             if (goodInbox >= 0) {
                 convHint.put(Integer.valueOf(conType), new int[]{goodInbox, goodSort});
@@ -1695,6 +1697,21 @@ public final class ImClient {
             }
         } catch (Throwable e) {
             diag.append("补全会话失败：").append(e).append('\n');
+        }
+        /*
+         * 再走 cmd 200 v1/message/get_by_user 按游标翻历史消息补会话：
+         * 12048 首屏只给最近一批，200 能往回翻，覆盖到更多老会话。
+         */
+        try {
+            java.util.Set<String> have2 = new java.util.HashSet<String>(merged.keySet());
+            java.util.List<Conv> extra2 = fillConvsFromUserHistory(have2);
+            for (Conv cv : extra2) {
+                if (!merged.containsKey(cv.conversationId)) {
+                    merged.put(cv.conversationId, cv);
+                }
+            }
+        } catch (Throwable e) {
+            diag.append("200 补全会话失败：").append(e).append('\n');
         }
 
         /*
@@ -1763,6 +1780,67 @@ public final class ImClient {
             }
         } catch (Throwable e) {
             LogStore.add("conv: 从消息流补全会话失败：" + e);
+        }
+        return out;
+    }
+
+    /**
+     * 用 cmd 200（v1/message/get_by_user）按游标翻历史消息补全会话。
+     *
+     * 2006 一次最多 50 个、服务端还不认 cursor，会话多的账号必然缺；
+     * 12048 首屏也只给最近一批。200 能一页页往回翻，
+     * 把旧会话（每个会话至少有一条消息）翻出来建档。
+     */
+    public java.util.List<Conv> fillConvsFromUserHistory(java.util.Set<String> known) {
+        java.util.List<Conv> out = new java.util.ArrayList<Conv>();
+        if (known == null) known = new java.util.HashSet<String>();
+        try {
+            java.util.LinkedHashMap<String, Conv> fresh = new java.util.LinkedHashMap<String, Conv>();
+            long me = selfUid();
+            long cursor = 0;
+            java.util.HashSet<Long> seenMsg = new java.util.HashSet<Long>();
+            for (int round = 0; round < 12; round++) {
+                Pb.W inner = new Pb.W();
+                inner.vintForce(1, cursor);
+                inner.vintForce(2, 50);
+                Pb.W body = new Pb.W();
+                body.sub(200, inner);
+                Resp r = post("v1/message/get_by_user", buildRequest(200, body));
+                if (r.body == null) break;
+                Pb.F hb = Pb.first(Pb.parse(r.body), 200);
+                if (hb == null) break;
+                java.util.List<Pb.F> h = hb.msg();
+                long newCur = Pb.num(h, 2);
+                boolean more = Pb.num(h, 3) != 0;
+                int n = 0;
+                for (Pb.F item : Pb.all(h, 1)) {
+                    Msg m = msgOfBody(item.msg());
+                    if (m == null) continue;
+                    if (m.serverMsgId != 0 && !seenMsg.add(Long.valueOf(m.serverMsgId))) continue;
+                    n++;
+                    String cid = m.conversationId;
+                    if (cid == null || cid.isEmpty()) continue;
+                    if (known.contains(cid) || fresh.containsKey(cid)) continue;
+                    Conv cv = new Conv();
+                    cv.conversationId = cid;
+                    cv.shortId = m.shortId;
+                    cv.type = m.conversationType == 0 ? convTypeOf(cid) : m.conversationType;
+                    cv.inboxType = this.inboxType;
+                    cv.lastTime = m.createTime;
+                    cv.sortTime = cv.lastTime;
+                    cv.resolvePeer(me);
+                    cv.lastFromMe = (m.sender == me);
+                    fresh.put(cid, cv);
+                    out.add(cv);
+                }
+                if (n == 0 || !more || newCur <= 0 || newCur == cursor) break;
+                cursor = newCur;
+            }
+            if (!out.isEmpty()) {
+                LogStore.add("conv: 200 按历史翻页补了 " + out.size() + " 个会话");
+            }
+        } catch (Throwable e) {
+            LogStore.add("conv: 200 翻历史补全会话失败：" + e);
         }
         return out;
     }
@@ -1900,6 +1978,7 @@ public final class ImClient {
         if (r.body == null) return out;
         Pb.F hb = Pb.first(Pb.parse(r.body), 301);
         if (hb == null) return out;
+        lastHistoryHasMore = Pb.num(hb.msg(), 3) != 0;
         for (Pb.F item : Pb.all(hb.msg(), 1)) {
             java.util.List<Pb.F> m = item.msg();
             Msg g = new Msg();
@@ -3287,6 +3366,7 @@ public final class ImClient {
         if (r.body == null) return out;
         Pb.F hb = Pb.first(Pb.parse(r.body), 301);
         if (hb == null) return out;
+        lastHistoryHasMore = Pb.num(hb.msg(), 3) != 0;
         for (Pb.F item : Pb.all(hb.msg(), 1)) {
             java.util.List<Pb.F> m = item.msg();
             Msg g = new Msg();

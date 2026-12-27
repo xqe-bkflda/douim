@@ -99,6 +99,9 @@ final class ConvInfo {
                     copy(ctx, all[0], "已复制这个群的全部信息");
                 }
             });
+            sheet.neutral("导出聊天", new View.OnClickListener() {
+                public void onClick(View v) { exportConvChat(ctx, cv); }
+            });
             sheet.positive("退群", new View.OnClickListener() {
                 public void onClick(View v) {
                     confirmLeave(ctx, cv, afterLeave);
@@ -109,6 +112,9 @@ final class ConvInfo {
                 public void onClick(View v) {
                     copy(ctx, all[0], "已复制这个对话的全部信息");
                 }
+            });
+            sheet.neutral("导出聊天", new View.OnClickListener() {
+                public void onClick(View v) { exportConvChat(ctx, cv); }
             });
             /*
              * 第 3 条：把「拉黑」改成「隐藏」。
@@ -394,6 +400,36 @@ final class ConvInfo {
     }
 
     // ------------------------------------------------------------- 动作
+
+    /** 导出这个会话的本地聊天记录（ChatLab JSONL），存到手机 Download/。 */
+    private static void exportConvChat(final Context ctx, final ImClient.Conv cv) {
+        if (ctx == null || cv == null) return;
+        Toast.makeText(ctx, "正在导出聊天记录…", Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    final java.util.List<ImClient.Msg> msgs = ChatExport.localMsgs(cv);
+                    if (msgs.isEmpty()) {
+                        ui(new Runnable() { public void run() {
+                            Toast.makeText(ctx, "这个会话本地还没有消息，先打开它加载一下",
+                                    Toast.LENGTH_SHORT).show();
+                        } });
+                        return;
+                    }
+                    final String path = ChatExport.exportOne(ctx, cv, msgs);
+                    ui(new Runnable() { public void run() {
+                        Toast.makeText(ctx, "已导出 " + msgs.size() + " 条到 " + path,
+                                Toast.LENGTH_LONG).show();
+                    } });
+                } catch (final Exception e) {
+                    ui(new Runnable() { public void run() {
+                        Toast.makeText(ctx, "导出失败：" + e.getMessage(),
+                                Toast.LENGTH_SHORT).show();
+                    } });
+                }
+            }
+        }).start();
+    }
 
     private static void confirmLeave(final Context ctx, final ImClient.Conv cv,
                                      final Runnable afterLeave) {

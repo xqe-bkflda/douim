@@ -21,6 +21,12 @@ public final class MsgCard {
     public static final int KIND_WEB = 6;      // 网页 / 小程序
     public static final int KIND_GOOD = 7;     // 商品
     public static final int KIND_OTHER = 8;    // 认不出来的卡片
+    public static final int KIND_VOICE = 9;    // 语音消息
+    public static final int KIND_USER = 10;    // 用户名片
+    public static final int KIND_SYSTEM = 11;  // 系统消息
+    public static final int KIND_FILE = 12;    // 文件
+    public static final int KIND_REDPACKET = 13; // 红包
+    public static final int KIND_LOCATION = 14;  // 位置
 
     public int kind = KIND_NONE;
     public String title = "";
@@ -64,6 +70,12 @@ public final class MsgCard {
      */
     public String thumb = "";
 
+    /** 语音消息：音频直链、解密 key、时长（毫秒）、转写文字。 */
+    public String audio = "";
+    public String audioSkey = "";
+    public long durationMs = 0;
+    public String transcript = "";
+
     public boolean isCard() {
         return kind != KIND_NONE;
     }
@@ -102,6 +114,93 @@ public final class MsgCard {
 
         String awe = str(s, "aweType");
         int aweType = num(awe, -1);
+
+        // ---- 语音（109/501/17/10900，或带 voice_wave / audio_content_type / ai_audio_text） ----
+        boolean voiceMsg = messageType == 109 || messageType == 501 || messageType == 17
+                || aweType == 10900 || aweType == 109 || aweType == 501;
+        boolean voiceShape = !voiceMsg
+                && (s.indexOf("\"voice_wave\"") >= 0
+                    || s.indexOf("\"audio_content_type\"") >= 0
+                    || s.indexOf("\"ai_audio_text\"") >= 0)
+                && (s.indexOf("\"resource_url\"") >= 0 || s.indexOf("\"duration\"") >= 0);
+        if (voiceMsg || voiceShape) {
+            c.kind = KIND_VOICE;
+            c.tag = "语音";
+            long dur = 0;
+            try { dur = Long.parseLong(str(s, "duration").trim()); } catch (Throwable ignored) { }
+            if (dur > 0 && dur < 1000L) dur = dur * 1000L;   // 秒 → 毫秒兜底
+            c.durationMs = dur;
+            long sec = dur > 0 ? (dur + 500L) / 1000L : 0;
+            c.title = sec > 0 ? ("语音 " + sec + " 秒") : "语音";
+            c.sub = firstNonEmpty(str(s, "ai_audio_text"), str(s, "audio_text"));
+            c.transcript = c.sub;
+            java.util.List<String> us = urlsOfAny(s, "resource_url");
+            if (us.isEmpty()) us = urlsOfAny(s, "url_list");
+            if (!us.isEmpty()) c.audio = us.get(0);
+            c.audioSkey = str(s, "skey");
+            return c;
+        }
+
+        // ---- 用户名片 ----
+        boolean userCard = messageType == 25
+                || (messageType != 7
+                    && (s.indexOf("\"secUID\"") >= 0 || s.indexOf("\"sec_uid\"") >= 0)
+                    && s.indexOf("\"name\"") >= 0
+                    && s.indexOf("\"itemId\"") < 0 && s.indexOf("\"item_id\"") < 0
+                    && s.indexOf("\"awemeType\"") < 0);
+        if (userCard) {
+            String nm = firstNonEmpty(str(s, "name"), str(s, "nickname"));
+            if (!nm.isEmpty()) {
+                c.kind = KIND_USER;
+                c.tag = "名片";
+                c.title = nm;
+                c.sub = firstNonEmpty(str(s, "desc"), str(s, "signature"));
+                c.img = imageOf(s);
+                return c;
+            }
+        }
+
+        // ---- 系统消息 ----
+        if (messageType == 1 || aweType == 193 || aweType == 9000
+                || (messageType != 7 && s.indexOf("\"tips\"") >= 0 && s.indexOf("\"resource_url\"") < 0)) {
+            c.kind = KIND_SYSTEM;
+            c.tag = "系统";
+            if (aweType == 9000) {
+                c.title = firstNonEmpty(str(s, "title"), "一起看视频");
+            } else {
+                String tips = renderTips(s);
+                c.title = tips.isEmpty() ? firstNonEmpty(str(s, "title"), str(s, "hint"), "系统消息") : tips;
+            }
+            return c;
+        }
+
+        // ---- 文件 / 红包 / 位置 ----
+        if (messageType == 150 || (messageType != 7 && s.indexOf("\"file_name\"") >= 0
+                && s.indexOf("\"file_size\"") >= 0)) {
+            c.kind = KIND_FILE;
+            c.tag = "文件";
+            c.title = firstNonEmpty(str(s, "file_name"), str(s, "name"), "文件");
+            c.sub = firstNonEmpty(str(s, "file_size"), str(s, "size"));
+            return c;
+        }
+        if (messageType == 74 || (messageType != 7 && s.indexOf("\"red_packet\"") >= 0)) {
+            c.kind = KIND_REDPACKET;
+            c.tag = "红包";
+            c.title = "红包";
+            return c;
+        }
+        // 位置：必须真的是位置卡。富文本消息 richTextInfos[] 里每一项也带 "location":0，
+        // 不能再只看 "location" 三个词，否则普通文字消息会被认成位置。
+        boolean locationCard = messageType == 502
+                || s.indexOf("\"poi_name\"") >= 0
+                || (s.indexOf("\"latitude\"") >= 0 && s.indexOf("\"longitude\"") >= 0);
+        if (locationCard) {
+            c.kind = KIND_LOCATION;
+            c.tag = "位置";
+            c.title = firstNonEmpty(str(s, "poi_name"), str(s, "name"), "位置");
+            c.sub = firstNonEmpty(str(s, "address"), str(s, "city"));
+            return c;
+        }
 
         /*
          * ---- 表情包 ----
@@ -724,6 +823,60 @@ public final class MsgCard {
             }
         }
         return "";
+    }
+
+
+    /** 把系统消息 tips 里的 {{n}} 按 template 的名字组替换掉。 */
+    static String renderTips(String s) {
+        String out = firstNonEmpty(str(s, "tips"), str(s, "hint"), str(s, "title"));
+        if (out.isEmpty()) return "";
+        int from = 0;
+        while (true) {
+            int k = out.indexOf("{{", from);
+            if (k < 0) break;
+            int e = out.indexOf("}}", k);
+            if (e < 0) break;
+            String key = out.substring(k + 2, e).trim();
+            String name = "";
+            String kp = "\"key\":";
+            int p = s.indexOf(kp);
+            while (p >= 0) {
+                int q = p + kp.length();
+                while (q < s.length() && Character.isWhitespace(s.charAt(q))) q++;
+                int v = q;
+                while (v < s.length() && Character.isDigit(s.charAt(v))) v++;
+                if (v > q && key.equals(s.substring(q, v))) {
+                    int np = s.indexOf("\"name\"", v);
+                    if (np >= 0) {
+                        int colon = s.indexOf(':', np);
+                        int q1 = s.indexOf('"', colon + 1);
+                        if (q1 >= 0) {
+                            StringBuilder nm = new StringBuilder();
+                            boolean esc = false;
+                            for (int x = q1 + 1; x < s.length(); x++) {
+                                char ch = s.charAt(x);
+                                if (esc) {
+                                    esc = false;
+                                    if (ch == 'n') nm.append('\n');
+                                    else if (ch == 't') nm.append('\t');
+                                    else nm.append(ch);
+                                    continue;
+                                }
+                                if (ch == '\\') { esc = true; continue; }
+                                if (ch == '"') break;
+                                nm.append(ch);
+                            }
+                            name = nm.toString();
+                        }
+                    }
+                    break;
+                }
+                p = s.indexOf(kp, p + kp.length());
+            }
+            out = out.substring(0, k) + name + out.substring(e + 2);
+            from = k + name.length();
+        }
+        return out.replaceAll("\\{\\{\\d+\\}\\}", "").trim();
     }
 
     private static String clean(String u) {

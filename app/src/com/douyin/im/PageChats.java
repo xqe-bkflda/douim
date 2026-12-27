@@ -77,6 +77,15 @@ public class PageChats extends LinearLayout {
     private android.widget.RelativeLayout.LayoutParams bottomLp;
 
     private ImClient.Conv current;
+    /** 聊天页语音播放器：同一时间只播一条。 */
+    private android.media.MediaPlayer voicePlayer;
+    /** 语音加载/播放代号，切歌或离开页面时让旧回调失效。 */
+    private int voiceToken = 0;
+
+    /** 当前正在看/最近打开的会话；没有返回 null。 */
+    public ImClient.Conv currentConv() {
+        return current;
+    }
     /** 离开会话前会话列表滚到哪，返回时恢复，免得「出来自动划到底部」 */
     private int convScrollOffset = -1;
     private int convScrollTop = 0;
@@ -750,7 +759,7 @@ public class PageChats extends LinearLayout {
             try { syncBlueFromState(); } catch (Throwable ignored) { }
         }
         if (visibility == VISIBLE) startTicker();
-        else stopTicker();
+        else { stopTicker(); stopVoice(); }
     }
 
     // ------------------------------------------------------------ 数据
@@ -849,6 +858,7 @@ public class PageChats extends LinearLayout {
 
     private void showConvs() {
         // 回到列表就不再「盯着」某个会话，省掉那一份探针
+        stopVoice();
         try { KeepAliveService.focus("", 0, 0L); } catch (Throwable ignored) { }
         /*
          * 记住离开会话前滚到哪 —— 从消息页返回时恢复这个位置。
@@ -1253,6 +1263,7 @@ public class PageChats extends LinearLayout {
         // loadMessages 第一行挡掉 —— 表现就是「要点很多次才进得去」。
         loading = false;
         searchMode = false;
+        stopVoice();
         current = cv;
         backBtn.setVisibility(VISIBLE);
         // 消息数 <= 50 时不给历史按钮（进会话时为 0，等加载完再由滚动回调决定）
@@ -1431,11 +1442,6 @@ public class PageChats extends LinearLayout {
             hasMoreHistory = false;
             return;
         }
-        if (msgs.size() < AppState.historyPageSize()) {
-            hasMoreHistory = false;
-        } else {
-            hasMoreHistory = true;
-        }
         historyBtn.setVisibility(hasMoreHistory && atTop ? VISIBLE : GONE);
     }
 
@@ -1450,18 +1456,24 @@ public class PageChats extends LinearLayout {
                     ImClient c = conn();
                     List<ImClient.Msg> got;
                     int page = AppState.historyPageSize();
+                    boolean serverMore;
                     if (older && !msgs.isEmpty()) {
                         long anchor = msgs.get(0).indexInConv;
                         got = c.fetchHistory(cv.conversationId, cv.type == 0 ? 1 : cv.type,
                                 cv.shortId, anchor, page);
+                        serverMore = c.lastHistoryHasMore;
                     } else {
                         got = c.fetchMessages(cv.conversationId, cv.type == 0 ? 1 : cv.type,
                                 cv.shortId, page);
+                        serverMore = c.lastHistoryHasMore;
                     }
                     final List<ImClient.Msg> add = got == null ? new ArrayList<ImClient.Msg>() : got;
+                    final boolean moreAfter = serverMore;
                     host.runOnUiThread(new Runnable() {
                         public void run() {
                             merge(add);
+                            // 服务端明确给了 has_more 就以它为准；没给才退回按「页是否拉满」判断
+                            hasMoreHistory = !add.isEmpty() && (moreAfter || add.size() >= page);
                             detectOneSided();
                             MSG_CACHE.put(cv.conversationId, new ArrayList<ImClient.Msg>(msgs));
                             final java.util.List<ImClient.Msg> toSave = new ArrayList<ImClient.Msg>(msgs);
@@ -2687,11 +2699,183 @@ public class PageChats extends LinearLayout {
         return n == null || n.isEmpty() ? "?" : n;
     }
 
+    /** 停掉当前语音播放并释放 MediaPlayer。 */
+    private void stopVoice() {
+        voiceToken++;
+        try {
+            if (voicePlayer != null) {
+                if (voicePlayer.isPlaying()) voicePlayer.stop();
+                voicePlayer.release();
+            }
+        } catch (Throwable ignored) { }
+        voicePlayer = null;
+    }
+
+    /** 语音气泡：播放键 + 时长 + 转写文字。点了才下载/解密，不在列表渲染时联网。 */
+    private View buildVoiceView(final MsgCard mc) {
+        LinearLayout box = new LinearLayout(host);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(Ui.dp(host, 4), Ui.dp(host, 4), Ui.dp(host, 4), Ui.dp(host, 2));
+
+        LinearLayout row = new LinearLayout(host);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        final TextView play = Ui.tv(host);
+        play.setText("▶");
+        play.setTextSize(18);
+        play.setTextColor(Palette.PRIMARY);
+        play.setPadding(Ui.dp(host, 8), Ui.dp(host, 4), Ui.dp(host, 8), Ui.dp(host, 4));
+        row.addView(play);
+
+        // 波形条：秒数越长方块越多
+        long sec = mc.durationMs > 0 ? Math.max(1, (mc.durationMs + 500) / 1000) : 1;
+        int bars = (int) Math.min(12, Math.max(3, sec * 1));
+        LinearLayout wave = new LinearLayout(host);
+        wave.setOrientation(LinearLayout.HORIZONTAL);
+        wave.setGravity(Gravity.CENTER_VERTICAL);
+        int[] heights = {6, 12, 8, 16, 10, 14, 7, 12, 9, 15, 8, 11};
+        for (int i = 0; i < bars; i++) {
+            View bar = new View(host);
+            int h = Ui.dp(host, heights[i % heights.length]);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(host, 3), h);
+            lp.leftMargin = Ui.dp(host, 2);
+            bar.setBackgroundColor(Palette.PRIMARY);
+            wave.addView(bar, lp);
+        }
+        row.addView(wave);
+
+        TextView dur = Ui.tv(host);
+        dur.setText(sec + "″");
+        dur.setTextSize(11);
+        dur.setTextColor(Palette.INK_DIM);
+        dur.setPadding(Ui.dp(host, 6), 0, 0, 0);
+        row.addView(dur);
+        box.addView(row);
+
+        if (mc.transcript != null && !mc.transcript.isEmpty()) {
+            TextView tr = Ui.tv(host);
+            tr.setText(mc.transcript);
+            tr.setTextSize(12);
+            tr.setTextColor(Palette.INK_DIM);
+            tr.setPadding(Ui.dp(host, 8), Ui.dp(host, 2), 0, 0);
+            box.addView(tr);
+        }
+
+        play.setClickable(true);
+        play.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                toggleVoice(mc, play);
+            }
+        });
+        box.setTag(play);
+        return box;
+    }
+
+    /** 播 / 停一条语音。音频是 AES-GCM 加密的，下载后先解密成临时文件再交给 MediaPlayer。 */
+    private void toggleVoice(final MsgCard mc, final TextView play) {
+        if (voicePlayer != null && voicePlayer.isPlaying()) {
+            stopVoice();
+            play.setText("▶");
+            return;
+        }
+        if (mc.audio == null || mc.audio.isEmpty()) {
+            toast("这条语音没有音频地址，可能已过期");
+            return;
+        }
+        stopVoice();
+        final int token = voiceToken;
+        play.setText("…");
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    byte[] raw = ImgDec.pull(mc.audio, mc.audioSkey);
+                    if (raw == null || raw.length == 0) {
+                        host.runOnUiThread(new Runnable() { public void run() {
+                            if (token != voiceToken) return;
+                            play.setText("▶");
+                            toast("语音下载失败");
+                        } });
+                        return;
+                    }
+                    final java.io.File tmp = new java.io.File(host.getCacheDir(),
+                            "voice_" + ImgDec.hashOf(raw) + ".amr");
+                    if (!tmp.exists() || tmp.length() != raw.length) {
+                        java.io.FileOutputStream fo = new java.io.FileOutputStream(tmp);
+                        try { fo.write(raw); fo.flush(); } finally { fo.close(); }
+                    }
+                    host.runOnUiThread(new Runnable() {
+                        public void run() {
+                            if (token != voiceToken) return;
+                            try {
+                                stopVoice();
+                                voicePlayer = new android.media.MediaPlayer();
+                                voicePlayer.setDataSource(tmp.getAbsolutePath());
+                                voicePlayer.setOnCompletionListener(
+                                        new android.media.MediaPlayer.OnCompletionListener() {
+                                    public void onCompletion(android.media.MediaPlayer mp) {
+                                        play.setText("▶");
+                                    }
+                                });
+                                voicePlayer.setOnErrorListener(
+                                        new android.media.MediaPlayer.OnErrorListener() {
+                                    public boolean onError(android.media.MediaPlayer mp, int w, int e) {
+                                        play.setText("▶");
+                                        return true;
+                                    }
+                                });
+                                voicePlayer.prepare();
+                                voicePlayer.start();
+                                play.setText("■");
+                            } catch (Throwable e) {
+                                play.setText("▶");
+                                toast("播放失败：" + e.getMessage());
+                            }
+                        }
+                    });
+                } catch (Throwable e) {
+                    host.runOnUiThread(new Runnable() { public void run() {
+                        if (token != voiceToken) return;
+                        play.setText("▶");
+                        toast("语音播放出错");
+                    } });
+                }
+            }
+        }).start();
+    }
+
     private View buildCardView(MsgCard mc) {
+        if (mc != null && mc.kind == MsgCard.KIND_VOICE) return buildVoiceView(mc);
         LinearLayout box = new LinearLayout(host);
         box.setOrientation(LinearLayout.HORIZONTAL);
         box.setGravity(Gravity.CENTER_VERTICAL);
         box.setPadding(0, Ui.dp(host, 3), 0, Ui.dp(host, 2));
+
+        // 名片 / 系统 / 文件 / 红包 / 位置：没有封面，只画文字，别留一块灰色占位
+        if (mc != null && (mc.kind == MsgCard.KIND_USER || mc.kind == MsgCard.KIND_SYSTEM
+                || mc.kind == MsgCard.KIND_FILE || mc.kind == MsgCard.KIND_REDPACKET
+                || mc.kind == MsgCard.KIND_LOCATION)) {
+            LinearLayout col0 = new LinearLayout(host);
+            col0.setOrientation(LinearLayout.VERTICAL);
+            TextView t0 = Ui.tv(host);
+            t0.setText(mc.tag + (mc.title == null || mc.title.isEmpty() ? "" : " · " + mc.title));
+            t0.setTextSize(14);
+            t0.setTextColor(Ui.INK);
+            t0.setMaxLines(4);
+            t0.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            col0.addView(t0);
+            if (mc.sub != null && !mc.sub.isEmpty()) {
+                TextView s0 = Ui.tv(host);
+                s0.setText(mc.sub);
+                s0.setTextSize(12);
+                s0.setTextColor(Palette.INK_DIM);
+                s0.setMaxLines(2);
+                s0.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                col0.addView(s0);
+            }
+            box.addView(col0);
+            return box;
+        }
 
         /*
          * 缩略图 112dp。

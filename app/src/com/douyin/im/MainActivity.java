@@ -1227,6 +1227,15 @@ public class MainActivity extends android.app.Activity {
         return AppState.convs.isEmpty() ? null : AppState.convs.get(0);
     }
 
+    /** 聊天页当前打开的会话（导出聊天记录时优先用它）。 */
+    public ImClient.Conv openedConv() {
+        try {
+            return chats == null ? null : chats.currentConv();
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
     /** 毫秒 → 3h21m / 12m05s */
     private static String hms(long ms) {
         long sec = ms / 1000L;
@@ -1239,4 +1248,3 @@ public class MainActivity extends android.app.Activity {
     }
 
 }
-

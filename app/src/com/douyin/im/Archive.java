@@ -343,7 +343,7 @@ public final class Archive {
             for (String line : lines) {
                 if (line.isEmpty()) continue;
                 String[] p = line.split(FS, -1);
-                if (p.length < 19) continue;
+                if (p.length < 18) continue;
                 ImClient.Msg m = new ImClient.Msg();
                 m.serverMsgId = num(p[0]);
                 m.sender = num(p[1]);
