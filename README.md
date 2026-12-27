@@ -1,7 +1,7 @@
 > [!WARNING]
-> **本项目不再更新。** 抖音更换了签名，如果出现「代聊 AI 在日志里能说话、抖音里却没看到消息」，就是这个问题。目前暂时没有解决办法；继续找签名机制太麻烦，没时间搞这种。
+> **本项目不再更新。** 抖音更换了签名，如果出现「代聊 AI 在日志里能说话、抖音里却没看到消息」，就是这个问题。目前暂时没有解决办法；继续找签名机制太麻烦了。
 >
-> **本次更新（v3.5.54）**：新增「导出聊天记录」和聊天页显示更多聊天类型，修复会话拉取上限为 50 的问题。作者账号里的会话不够多，这些功能**没有经过真实账号的完整测试**，只做了协议解析和样例验证。导出格式参考 [TeamBreakerr/douyin-chat-export](https://github.com/TeamBreakerr/douyin-chat-export)。
+> **本次更新（v3.5.54）**：新增「导出聊天记录」和聊天页显示更多聊天类型，修复会话拉取上限为 50 的问题。作者账号里的会话不够多，这些功能**没有经过真实账号的完整测试**，只做了协议解析和样例验证。新版参考了 [TeamBreakerr/douyin-chat-export](https://github.com/TeamBreakerr/douyin-chat-export)。
 
 ---
 
@@ -20,8 +20,6 @@
 [![Android](https://img.shields.io/badge/Android-5.0%2B-3ddc84?style=flat-square&logo=android&logoColor=white)](#安装)
 [![Downloads](https://img.shields.io/github/downloads/xqe-bkflda/douim/total?style=flat-square)](https://github.com/xqe-bkflda/doui/releases)
 [![Build](https://img.shields.io/badge/build-aapt2%20%2B%20javac-8a2be2?style=flat-square)](#自己编译)
-
-[下载](#安装) · [功能](#功能) · [协议逆向](#协议逆向研究) · [编译](#自己编译) 
 
 </div>
 
@@ -126,8 +124,6 @@ DouIM 是一个不依赖官方 App 的抖音私信客户端。它直接对接抖
 
 **[xqe-bkflda/douyin-web-reverse](https://github.com/xqe-bkflda/douyin-web-reverse)**
 
-本仓库 [`docs/`](docs/) 里放的是 App 侧相关的逆向笔记（ByteIM token 体系、引用消息结构、合并转发卡片、上传链路、私信图片解密、uid → 注册时间推断等），两个仓库互为补充。
-
 ---
 
 ## 接 DSH（可选）
@@ -140,7 +136,7 @@ dsh plugin --profile web add ~/.dsh/dsh-go/plugins/local-douyin-im
 # 重启引擎
 ```
 
-链路：`抖音 ←→ 抖IM App ←→ 127.0.0.1:8791 ←→ 插件 ←→ DSH`，两者配对使用。不想用 DSH 就在设置里切外部 API 模式，填任意 OpenAI 兼容地址和 key，不需要插件。
+链路：`抖音 ←→ 抖IM App ←→ 127.0.0.1:8791 ←→ 插件 ←→ DSH`，两者配对使用。不想用 DSH 就在设置里切外部 API 模式，填任意 OpenAI 兼容地址和 key，不需要插件。(8791端口绝对不是故意为之，这是ai自己想出来的，我可没有说过要这种数字)
 
 ---
 
@@ -154,38 +150,6 @@ bash build.sh
 
 六步：`aapt2 compile` → `aapt2 link` → `javac` → `d8` → `package + zipalign` → `apksigner sign`。
 
-> 坑：aapt2 版本要能读你的 `android.jar`，报 `entry offsets overlap actual entry data` 就是版本不匹配。
-
----
-
-## 目录结构
-
-```text
-app/
-  AndroidManifest.xml      清单与权限
-  assets/                  渠道模型表、内置资源
-  res/                     图标与样式
-  src/com/douyin/im/       全部 Java 源码
-build.sh                   六步构建脚本
-docs/                      App 侧逆向笔记与截图
-product.html               产品介绍页
-```
-
----
-
-## 关于风控 / 发消息失败（错误码 8610）
-
-本 App 不会导致账号封号或风控。如果出现发消息失败，日志里提示 `checkCode=2`，并带下面这段返回：
-
-```json
-{"status_code":8610,"tips":"","status_msg":{"msg_type":2,"msg_content":{"tips":"","template":[]}},"decision_type":"","raw_check_code":2,"extra":"","decision_conf":"","popup_conf":"","identity_verification_decision":""}
-```
-
-这是错误码 **8610**。含义是被风控了，但和普通风控不同：
-
-- 不会导致抖音 App 端 / 网页端任何功能无法使用
-- 不会影响防撤回等功能
-- 出现后建议关闭代聊功能，养号一天再开
 
 ---
 
